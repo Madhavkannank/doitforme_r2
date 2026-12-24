@@ -9,8 +9,11 @@ from unittest.mock import MagicMock, patch
 from extractor import (
     BATCH_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
+    _is_valid_day_value,
     apply_guardrails,
+    extract_day_rules,
     extract_gemini_batch,
+    extract_problem_rules,
     extract_rules,
     resolve_phone,
 )
@@ -1107,6 +1110,126 @@ class TestContextualTemporalAndClausePolarity(unittest.TestCase):
         )
         self.assertEqual(rec_llm["day"], "Monday")
         self.assertTrue(rec_llm["needs_human"])
+
+
+class TestRound3AuditFixes(unittest.TestCase):
+    def test_parso_temporal_matrix_both_backends(self) -> None:
+        cases = [
+            ("Parso ko repair hua", ""),
+            ("Parso ko fridge kharab hua", ""),
+            ("Parso se fridge kharab hai", ""),
+            ("AC kharab hai, parso technician bhejo", "day after tomorrow"),
+            ("Parso dopahar ko aa sakte ho?", "day after tomorrow"),
+            ("Parso ko visit schedule kar do", "day after tomorrow"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_day_rules(text), expected)
+                rec_rules, _, _ = extract_rules({"id": 901, "text": text})
+                self.assertEqual(rec_rules["day"], expected)
+                ok_llm, _ = _is_valid_day_value("day after tomorrow", "parso", text)
+                self.assertEqual(ok_llm, bool(expected))
+
+    def test_weekday_occurrence_and_choice_order_matrix(self) -> None:
+        cases = [
+            ("Technician visited Monday. Please send someone Friday.", "Friday"),
+            ("The technician came last Monday. Send someone Wednesday.", "Wednesday"),
+            ("Repaired on Friday, but please visit Tuesday.", "Tuesday"),
+            ("Thursday or Friday last week. Please send someone Wednesday.", "Wednesday"),
+            ("Please send someone Thursday or Friday.", "Thursday or Friday"),
+            ("Not Monday, send someone Wednesday.", "Wednesday"),
+            ("Technician visited Monday.", ""),
+            ("AC stopped working since Tuesday.", ""),
+            ("Came Monday and checked Tuesday, send someone Friday.", "Friday"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_day_rules(text), expected)
+                if expected:
+                    ok_llm, _ = _is_valid_day_value(expected, expected, text)
+                    self.assertTrue(ok_llm)
+        # Historical "Thursday or Friday last week" must also fail LLM guardrail
+        ok_past_or, _ = _is_valid_day_value(
+            "Thursday or Friday",
+            "Thursday or Friday",
+            "Thursday or Friday last week. Please send someone Wednesday.",
+        )
+        self.assertFalse(ok_past_or)
+
+    def test_cancellation_and_rescheduling_policy_both_backends(self) -> None:
+        cases = [
+            ("Cancel my Friday booking and reschedule to Monday.", "Monday", True),
+            ("Cancel my booking for tomorrow.", "", True),
+            ("Move my Monday booking to Wednesday.", "Wednesday", False),
+            ("Do not cancel; send someone Friday.", "Friday", True),
+        ]
+        for text, expected_day, expected_escalate in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_day_rules(text), expected_day)
+                rec, _, _ = extract_rules({"id": 910, "text": text})
+                self.assertEqual(rec["day"], expected_day)
+                self.assertEqual(rec["needs_human"], expected_escalate)
+                if expected_day:
+                    ok_llm, _ = _is_valid_day_value(expected_day, expected_day, text)
+                    self.assertTrue(ok_llm)
+                else:
+                    ok_llm, _ = _is_valid_day_value("tomorrow", "tomorrow", text)
+                    self.assertFalse(ok_llm)
+
+    def test_offline_negation_and_safety_hazards(self) -> None:
+        cases = [
+            ("AC is not leaking.", "", False),
+            ("No leak in the fridge.", "", False),
+            ("The fridge was leaking yesterday, but it is not leaking now.", "", False),
+            ("AC is not cooling.", "not cooling", False),
+            ("Geyser is not sparking.", "", False),
+            ("Switch is sparking.", "sparks", True),
+        ]
+        for text, expected_problem, expected_escalate in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_problem_rules(text), expected_problem)
+                rec, _, _ = extract_rules({"id": 920, "text": text})
+                self.assertEqual(rec["problem"], expected_problem)
+                self.assertEqual(rec["needs_human"], expected_escalate)
+
+    def test_clause_polarity_mixed_past_and_current_state(self) -> None:
+        accepted = [
+            ("AC stopped yesterday, but now it is working.", "working"),
+            ("AC was not cooling yesterday, now cooling properly.", "cooling properly"),
+            ("AC is not cooling.", "not cooling"),
+            ("Fridge compressor was faulty, but it is working now.", "working"),
+        ]
+        for text, problem in accepted:
+            with self.subTest(text=text, problem=problem):
+                rec, _ = apply_guardrails(
+                    930,
+                    text,
+                    {
+                        "appliance": "AC" if "AC" in text else "fridge",
+                        "appliance_quote": "AC" if "AC" in text else "fridge",
+                        "problem": problem,
+                        "problem_quote": text,
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["problem"], problem)
+
+        # Positive quote must still reject negative claim
+        rec_rej, _ = apply_guardrails(
+            931,
+            "AC is cooling.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not cooling",
+                "problem_quote": "AC is cooling.",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_rej["problem"], "")
+        self.assertTrue(rec_rej["needs_human"])
 
 
 if __name__ == "__main__":
