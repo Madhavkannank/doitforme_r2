@@ -206,7 +206,7 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
 
 ## Time Spent
 
-~2 hour.
+~2.40 hours.
 
 ## AI Use
 
