@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 FIELDS = ("appliance", "problem", "area", "day", "phone", "needs_human")
+STRING_FIELDS = ("appliance", "problem", "area", "day", "phone")
+REQUIRED_RECORD_KEYS = ("id", *FIELDS)
 
 
 def _parse_bool(value: Any, context: str) -> bool:
@@ -32,6 +34,31 @@ def _parse_bool(value: Any, context: str) -> bool:
             f"got {value!r} ({type(value).__name__})"
         )
     return value
+
+
+def _parse_str(value: Any, context: str) -> str:
+    """Strictly validate a JSON string field. Rejects None, ints, bools, lists, dicts."""
+    if not isinstance(value, str):
+        raise ValueError(
+            f"Invalid string for {context}: expected str, "
+            f"got {value!r} ({type(value).__name__})"
+        )
+    return value
+
+
+def _validate_record_schema(rec: Any, label: str, idx: int) -> None:
+    """Validate that a gold or prediction record has all required keys with exact types."""
+    if not isinstance(rec, dict):
+        raise ValueError(f"{label}[{idx}] must be a JSON object, got {type(rec).__name__}")
+    if "id" not in rec or rec["id"] is None:
+        raise ValueError(f"{label}[{idx}] is missing required 'id'")
+    rid = rec["id"]
+    missing = [k for k in REQUIRED_RECORD_KEYS if k not in rec]
+    if missing:
+        raise ValueError(f"{label}[{idx}] (id={rid!r}) is missing required fields: {missing}")
+    for sf in STRING_FIELDS:
+        _parse_str(rec[sf], f"{label} id={rid!r} field {sf!r}")
+    _parse_bool(rec["needs_human"], f"{label} id={rid!r} field 'needs_human'")
 
 
 def _id_key(val: Any, context: str) -> tuple[str, Any]:
@@ -46,7 +73,7 @@ def _id_key(val: Any, context: str) -> tuple[str, Any]:
 def _validate_and_index(
     records: Any, label: str
 ) -> tuple[list[Any], dict[tuple[str, Any], dict[str, Any]]]:
-    """Validate record list structure, ID presence/types, and uniqueness."""
+    """Validate record list structure, required fields, types, IDs, and uniqueness."""
     if not isinstance(records, list):
         raise ValueError(f"{label} must be a JSON array, got {type(records).__name__}")
 
@@ -55,14 +82,7 @@ def _validate_and_index(
     duplicates: list[Any] = []
 
     for idx, rec in enumerate(records):
-        if not isinstance(rec, dict):
-            raise ValueError(f"{label}[{idx}] must be a JSON object, got {type(rec).__name__}")
-        if "id" not in rec or rec["id"] is None:
-            raise ValueError(f"{label}[{idx}] is missing required 'id'")
-        if "needs_human" not in rec:
-            raise ValueError(f"{label}[{idx}] (id={rec['id']!r}) is missing 'needs_human'")
-        _parse_bool(rec["needs_human"], f"{label} id={rec['id']!r} field 'needs_human'")
-
+        _validate_record_schema(rec, label, idx)
         key = _id_key(rec["id"], f"{label}[{idx}]")
         if key in index:
             duplicates.append(rec["id"])
@@ -77,18 +97,19 @@ def _validate_and_index(
 
 
 def prediction_fingerprint(record: dict[str, Any]) -> str:
-    """Compute a deterministic SHA-256 fingerprint for an exact prediction record."""
+    """Compute a deterministic SHA-256 fingerprint for a schema-validated prediction record.
+
+    Missing or invalid fields raise ValueError instead of colliding with ''.
+    """
+    _validate_record_schema(record, "prediction", 0)
     canonical = {
-        "id": record.get("id"),
-        "appliance": record.get("appliance", ""),
-        "problem": record.get("problem", ""),
-        "area": record.get("area", ""),
-        "day": record.get("day", ""),
-        "phone": record.get("phone", ""),
-        "needs_human": _parse_bool(
-            record.get("needs_human"),
-            f"prediction id={record.get('id')!r} field 'needs_human'",
-        ),
+        "id": record["id"],
+        "appliance": record["appliance"],
+        "problem": record["problem"],
+        "area": record["area"],
+        "day": record["day"],
+        "phone": record["phone"],
+        "needs_human": record["needs_human"],
     }
     payload = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -139,7 +160,7 @@ def load_judgements(path: Path) -> dict[str, Any]:
 def _norm(field: str, value: Any, context: str) -> Any:
     if field == "needs_human":
         return _parse_bool(value, context)
-    return " ".join(str(value or "").strip().lower().split())
+    return " ".join(_parse_str(value, context).strip().lower().split())
 
 
 def score_records(
@@ -164,6 +185,8 @@ def score_records(
         raise ValueError("Prediction ID mismatch against gold (" + "; ".join(parts) + ")")
 
     per_field_ok = {f: 0 for f in FIELDS}
+    record_exact_ok = 0
+    record_mismatch_ids: list[Any] = []
     hallucinated_nonempty = {f: 0 for f in FIELDS if f != "needs_human"}
     gold_empty_count = {f: 0 for f in FIELDS if f != "needs_human"}
     mismatches: list[dict[str, Any]] = []
@@ -176,21 +199,28 @@ def score_records(
         g = gold_by_key[key]
         p = pred_by_key[key]
         row: dict[str, Any] = {"id": msg_id}
+        record_all_ok = True
         for f in FIELDS:
-            gv = _norm(f, g.get(f), f"gold id={msg_id!r} field {f!r}")
-            pv = _norm(f, p.get(f), f"predictions id={msg_id!r} field {f!r}")
+            gv = _norm(f, g[f], f"gold id={msg_id!r} field {f!r}")
+            pv = _norm(f, p[f], f"predictions id={msg_id!r} field {f!r}")
             ok = gv == pv
             row[f] = ok
             if ok:
                 per_field_ok[f] += 1
             else:
+                record_all_ok = False
                 mismatches.append(
-                    {"id": msg_id, "field": f, "gold": g.get(f), "pred": p.get(f)}
+                    {"id": msg_id, "field": f, "gold": g[f], "pred": p[f]}
                 )
             if f != "needs_human" and gv == "":
                 gold_empty_count[f] += 1
                 if pv != "":
                     hallucinated_nonempty[f] += 1
+
+        if record_all_ok:
+            record_exact_ok += 1
+        else:
+            record_mismatch_ids.append(msg_id)
 
         gh = _parse_bool(g["needs_human"], f"gold id={msg_id!r} field 'needs_human'")
         ph = _parse_bool(p["needs_human"], f"predictions id={msg_id!r} field 'needs_human'")
@@ -253,6 +283,8 @@ def score_records(
     return {
         "total": total,
         "per_field_ok": per_field_ok,
+        "record_exact_ok": record_exact_ok,
+        "record_mismatch_ids": record_mismatch_ids,
         "hand_judged_ok": hand_judged_ok,
         "hand_judged_total": hand_judged_total,
         "stale_judgement_ids": stale_judgement_ids,
@@ -294,6 +326,11 @@ def print_report(result: dict[str, Any], backend_label: str) -> None:
     total_cells = total * len(FIELDS)
     print("-" * 40)
     print(f"{'ALL FIELDS':<14} {total_correct:>8} {total_cells:>6} {(100.0 * total_correct / total_cells):>7.1f}%")
+    rec_ok = result["record_exact_ok"]
+    rec_pct = 100.0 * rec_ok / total if total else 0.0
+    print(f"{'RECORD EXACT':<14} {rec_ok:>8} {total:>6} {rec_pct:>7.1f}%")
+    if result["record_mismatch_ids"]:
+        print(f"Record-level mismatched IDs: {result['record_mismatch_ids']}")
 
     if result.get("hand_judged_total") is not None:
         hj_ok = result["hand_judged_ok"]
