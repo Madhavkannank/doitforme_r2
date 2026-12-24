@@ -256,40 +256,72 @@ def _canonical_pune_locality(name: str) -> str:
 
 
 def _is_negated_or_old_locality(loc: str, text: str) -> bool:
-    """Return True if every occurrence of loc in text is negated or a moved-from old address."""
+    """Return True if every occurrence of loc in text is negated or an old/previous address."""
     low = text.lower()
     pat = re.compile(r"\b" + re.escape(loc) + r"\b", re.IGNORECASE)
     matches = list(pat.finditer(text))
     if not matches:
         return True
     for m in matches:
-        prefix = low[max(0, m.start() - 25) : m.start()]
+        prefix = low[max(0, m.start() - 35) : m.start()]
         suffix = low[m.end() : min(len(low), m.end() + 25)]
         negated = bool(
             re.search(
-                r"\b(?:not|no|nahi|isn't|isnt|wasn't|wasnt)(?:\s+(?:in|at|from|near))?\s+$",
+                r"\b(?:not|no|no\s+longer|nahi|isn't|isnt|wasn't|wasnt)(?:\s+(?:in|at|from|near|living\s+in|staying\s+in))?\s+$",
+                prefix,
+            )
+        )
+        old_address = bool(
+            re.search(
+                r"\b(?:used\s+to\s+(?:live|stay|be)|previously|earlier|formerly|before|pehle)(?:\s+(?:in|at))?\s+$",
                 prefix,
             )
         )
         moved_from = bool(
             re.search(r"\bfrom\s+$", prefix)
-            and re.search(r"^\s*,?\s*to\s+[a-z]", suffix)
+            and (
+                re.search(r"^\s*,?\s*to\s+[a-z]", suffix)
+                or re.search(r"\b(?:moved|shifted|relocated)\s+from\s+$", prefix)
+                or re.search(r"\b(?:moved|shifted|relocated)\s+to\s+[a-z][a-z\s]{1,25}\s+from\s+$", prefix)
+            )
         )
-        if not negated and not moved_from:
+        if not negated and not old_address and not moved_from:
             return False
     return True
 
 
-def extract_area_rules(text: str) -> str:
-    """Extract a verified Pune locality (PUNE_LOCALITIES allowlist only)."""
-    low = text.lower()
+def _extract_current_locality_hint(text: str) -> str:
+    """If the message explicitly declares a current/destination locality
+    (e.g., 'now in Wakad', 'currently in Wakad', 'shifted to Wakad', 'moved to Wakad'),
+    return it ONLY if it is in PUNE_LOCALITIES."""
+    patterns = (
+        r"\b(?:now|currently|presently|shifted|moved|relocated)\s+(?:in|at|to)\s+([a-zA-Z\s]{3,30})",
+        r"\bfrom\s+[a-zA-Z\s]{2,25}?\s+to\s+([a-zA-Z\s]{3,30})",
+    )
+    for pat in patterns:
+        for m in re.finditer(pat, text, re.IGNORECASE):
+            # Take longest matching Pune locality starting at the captured phrase
+            chunk = m.group(1).strip(" ,.;:!?").lower()
+            for loc in sorted(PUNE_LOCALITIES, key=len, reverse=True):
+                if chunk == loc.lower() or chunk.startswith(loc.lower() + " ") or chunk.startswith(loc.lower() + ","):
+                    if not _is_negated_or_old_locality(loc, text):
+                        return loc
+    return ""
 
-    # Handle explicit disambiguation: "area is X not Y" (only accept if in PUNE_LOCALITIES)
+
+def extract_area_rules(text: str) -> str:
+    """Extract a verified current Pune locality (PUNE_LOCALITIES allowlist only)."""
+    # 1. Explicit disambiguation: "area is X not Y" (only accept if in PUNE_LOCALITIES)
     m_dis = re.search(r"\barea\s+is\s+([a-zA-Z\s]{3,30}?)\s+not\s+", text, re.IGNORECASE)
     if m_dis:
         return _canonical_pune_locality(m_dis.group(1))
 
-    # Match known Pune localities (longest names first to avoid partial matches)
+    # 2. Explicit current/destination locality correction (e.g., "now in Wakad", "shifted to Wakad")
+    current_hint = _extract_current_locality_hint(text)
+    if current_hint:
+        return current_hint
+
+    # 3. Match known Pune localities (longest names first), skipping negated/old addresses
     for loc in sorted(PUNE_LOCALITIES, key=len, reverse=True):
         if re.search(r"\b" + re.escape(loc) + r"\b", text, re.IGNORECASE):
             if _is_negated_or_old_locality(loc, text):
@@ -299,32 +331,46 @@ def extract_area_rules(text: str) -> str:
     return ""
 
 
-def _kal_is_past_or_ambiguous(low_text: str) -> bool:
-    """Hindi 'kal' means BOTH yesterday and tomorrow.
+def _hinglish_relative_is_past_or_ambiguous(word: str, low_text: str) -> bool:
+    """Hindi 'kal' (yesterday/tomorrow) and 'parso' (day before yesterday/day after tomorrow)
+    are both ambiguous without context.
 
-    Return True (do NOT treat 'kal' as 'tomorrow') when 'kal' appears without
-    future visit intent or with past-tense markers like 'kal se'.
+    Return True (do NOT treat as a future visit day) when the word appears with
+    past-tense markers or without future/visit intent.
     """
-    if not re.search(r"\bkal\b", low_text):
+    w = re.escape(word)
+    if not re.search(rf"\b{w}\b", low_text):
         return False
-    # Explicit past markers around 'kal' (e.g. "kal se AC kharab hai", "kal raat se")
-    if re.search(r"\bkal\s+(?:se|raat\s+se|tha|thi|the|hua|hui|aaya|aayi|band\s+hua)\b", low_text):
-        # Only override if there is ALSO an explicit separate future visit phrase
-        if not re.search(r"\bkal\s+(?:subah\s+|dopahar\s+|shaam\s+)?(?:aa|aana|bhej|visit|ko|check)\b", low_text):
-            return True
-    # Bare 'kal' requires future/visit intent words nearby
-    has_visit_intent = bool(
+
+    has_future_visit_intent = bool(
         re.search(
-            r"\bkal\s+(?:subah\s+|dopahar\s+|shaam\s+|morning\s+|evening\s+)?(?:aa\s+sakte|aa\s+jao|aana|bhej|bhejo|visit|ko|check|please|pls|slot|time)\b",
+            rf"\b{w}\s+(?:subah\s+|dopahar\s+|shaam\s+|morning\s+|evening\s+)?(?:ko\b|aa\s+sakte|aa\s+jao|aana|bhej|bhejo|visit|check|please|pls|slot|time)\b",
             low_text,
         )
     )
-    return not has_visit_intent
+    has_past_marker = bool(
+        re.search(
+            rf"\b{w}\s+(?:se|raat\s+se|tha|thi|the|hua|hui|aaya|aayi|band\s+hua|repair\s+hua|fix\s+hua|kharab\s+hua|kharab\s+hai|se\s+)\b",
+            low_text,
+        )
+        or re.search(rf"\b(?:since|last|repaired|fixed|visited|came|stopped)\s+{w}\b", low_text)
+    )
+    if has_past_marker and not has_future_visit_intent:
+        return True
+    return not has_future_visit_intent
+
+
+def _kal_is_past_or_ambiguous(low_text: str) -> bool:
+    return _hinglish_relative_is_past_or_ambiguous("kal", low_text)
+
+
+def _parso_is_past_or_ambiguous(low_text: str) -> bool:
+    return _hinglish_relative_is_past_or_ambiguous("parso", low_text)
 
 
 def extract_day_rules(text: str) -> str:
     """Extract requested visit day while ignoring past/cancelled days,
-    ambiguous Hindi 'kal', times of day, and urgency words."""
+    ambiguous Hindi 'kal'/'parso', times of day, and urgency words."""
     low = text.lower()
 
     # Do not extract a cancelled booking's day as a requested visit day.
@@ -340,7 +386,7 @@ def extract_day_rules(text: str) -> str:
     # Remove negated phrases like "kal nahi", "not tomorrow", "since yesterday"
     cleaned = re.sub(r"\b(?:kal|parso|aaj|tomorrow|today)\s+nahi\b", " ", low)
     cleaned = re.sub(r"\bnot\s+(?:tomorrow|today|" + day_union + r")\b", " ", cleaned)
-    cleaned = re.sub(r"\bsince\s+(?:yesterday|kal|" + day_union + r")\b", " ", cleaned)
+    cleaned = re.sub(r"\bsince\s+(?:yesterday|kal|parso|" + day_union + r")\b", " ", cleaned)
     cleaned = re.sub(r"\blast\s+(?:week|month|year|" + day_union + r")\b", " ", cleaned)
     cleaned = re.sub(
         r"\b(?:repaired|fixed|visited|came|happened|stopped|broke)\s+on\s+(?:today|tomorrow|" + day_union + r")\b",
@@ -354,7 +400,9 @@ def extract_day_rules(text: str) -> str:
             return d.capitalize()
 
     # Check relative day words (order matters: "day after tomorrow" before "tomorrow")
-    if re.search(r"\bday\s+after\s+tomorrow\b|\bparso\b", cleaned):
+    if re.search(r"\bday\s+after\s+tomorrow\b", cleaned):
+        return "day after tomorrow"
+    if re.search(r"\bparso\b", cleaned) and not _parso_is_past_or_ambiguous(cleaned):
         return "day after tomorrow"
     if re.search(r"\btomorrow\b", cleaned):
         return "tomorrow"
@@ -571,6 +619,13 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
     if _day_is_past_or_negated(low_day, low_quote, low_text):
         return False, f"dropped past or negated day: {day!r}"
 
+    # Bind quote strictly to the SELECTED day token(s) (e.g., reject day="Friday" with day_quote="Monday").
+    day_tokens = re.findall(rf"\b(?:today|tomorrow|day after tomorrow|{day_union})\b", low_day)
+    for tok in day_tokens:
+        tok_pat = _DAY_TEXT_ALIASES.get(tok, r"\b" + re.escape(tok) + r"\b")
+        if not re.search(tok_pat, low_quote):
+            return False, f"dropped day {day!r}: quote {quote!r} does not mention it"
+
     # Prevent inferring "today" / "tomorrow" / "day after tomorrow" without explicit day words.
     if low_day == "today" and not re.search(r"\b(?:today|aaj)\b", low_quote):
         return False, f"dropped inferred 'today' without explicit day word in quote {quote!r}"
@@ -580,6 +635,12 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
         return False, "dropped ambiguous/past Hindi 'kal' without visit intent"
     if low_day == "day after tomorrow" and not re.search(r"\b(?:day\s+after\s+tomorrow|parso)\b", low_quote):
         return False, f"dropped inferred 'day after tomorrow' without explicit day word in quote {quote!r}"
+    if (
+        low_day == "day after tomorrow"
+        and not re.search(r"\bday\s+after\s+tomorrow\b", low_quote)
+        and _parso_is_past_or_ambiguous(low_text)
+    ):
+        return False, "dropped ambiguous/past Hindi 'parso' without visit intent"
 
     return True, ""
 
@@ -719,13 +780,15 @@ def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tupl
     if saw_gas and low_prob == "low gas" and gas_label != "low gas":
         return False, f"dropped ambiguous/conflicting gas problem: {problem!r}"
 
-    # Positive-statement guard: "is cooling" / "is fine" / "is working" must not support a fault.
+    # Bidirectional polarity guard:
+    # - Positive quote ("AC is cooling", "is working") must NOT support a negative/fault claim ("not cooling").
+    # - Negative quote ("AC is not cooling", "is not working") must NOT support a positive claim ("cooling", "working").
     prob_has_negative = bool(prob_raw_tokens & _NEGATIVE_POLARITY_TOKENS)
     quote_has_negative = bool(quote_raw_tokens & _NEGATIVE_POLARITY_TOKENS)
-    if prob_has_negative and not quote_has_negative:
+    if prob_has_negative != quote_has_negative:
         return (
             False,
-            f"dropped unsupported problem (negation/fault mismatch between {prob_quote!r} and {problem!r})",
+            f"dropped unsupported problem (polarity mismatch between {prob_quote!r} and {problem!r})",
         )
 
     # Full-claim coverage: every meaningful token in `problem` must be supported by `prob_quote`
@@ -768,20 +831,23 @@ def apply_guardrails(
     rec = _empty_record(msg_id)
     notes: list[str] = []
 
-    # 1. Appliance validation (allowlist + grounding check against message text)
+    # 1. Appliance validation (allowlist + exact-value grounding check inside appliance_quote)
     raw_app = str(raw.get("appliance", "") or "")
     allowed_lower = {a.lower(): a for a in SUPPORTED_APPLIANCES}
     kept_apps: list[str] = []
     app_quote = str(raw.get("appliance_quote", "") or "").strip()
+    low_app_quote = app_quote.lower()
     low_text = text.lower()
     for part in re.split(r"[,;/]+", raw_app):
         p = part.strip().lower()
         if p in allowed_lower:
             canonical = allowed_lower[p]
             if verify_quotes:
-                in_text = bool(re.search(_APPLIANCE_TEXT_PATTERNS[canonical], low_text))
-                quote_ok = bool(app_quote) and app_quote.lower() in low_text
-                if not in_text or (app_quote and not quote_ok):
+                pat = _APPLIANCE_TEXT_PATTERNS[canonical]
+                in_text = bool(re.search(pat, low_text))
+                quote_in_text = bool(low_app_quote) and low_app_quote in low_text
+                in_quote = quote_in_text and bool(re.search(pat, low_app_quote))
+                if not in_text or not in_quote:
                     notes.append(f"dropped unverified appliance: {canonical!r}")
                     continue
             if canonical not in kept_apps:
@@ -803,7 +869,7 @@ def apply_guardrails(
             escalate_for_evidence = True
     rec["problem"] = problem
 
-    # 3. Area — enforce PUNE_LOCALITIES allowlist + negation/move checks for BOTH backends
+    # 3. Area — enforce PUNE_LOCALITIES allowlist + exact-value quote binding + negation/old checks
     area = str(raw.get("area", "") or "").strip()
     if area:
         canonical_area = _canonical_pune_locality(area)
@@ -812,7 +878,13 @@ def apply_guardrails(
             area = ""
         elif verify_quotes:
             quote = str(raw.get("area_quote", "") or "").strip()
-            if not quote or quote.lower() not in low_text or canonical_area.lower() not in low_text:
+            low_quote = quote.lower()
+            if (
+                not quote
+                or low_quote not in low_text
+                or canonical_area.lower() not in low_quote
+                or canonical_area.lower() not in low_text
+            ):
                 notes.append(f"dropped unverified area: {area!r}")
                 area = ""
             elif _is_negated_or_old_locality(canonical_area, text):
@@ -849,9 +921,10 @@ def apply_guardrails(
     else:
         rec["phone"] = ""
 
-    # 6. Escalation floor — can only upgrade needs_human to True
+    # 6. Escalation floor — derive independently from original message so incomplete LLM output
+    #    cannot suppress multiple-appliance or safety escalations.
     rule_apps = extract_appliances(text)
-    all_apps = kept_apps if kept_apps else rule_apps
+    all_apps = list(dict.fromkeys([*rule_apps, *kept_apps]))
     esc_reasons = check_escalation_rules(text, all_apps, ambiguous_phone)
     if "needs_human" not in raw:
         model_escalate = True
