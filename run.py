@@ -25,11 +25,66 @@ REF_INPUT_USD_PER_1M = 0.30
 REF_OUTPUT_USD_PER_1M = 2.50
 
 
+def validate_input_messages(messages: Any) -> list[dict[str, Any]]:
+    """Strictly validate input messages before making any API call.
+
+    - Input must be a JSON array of objects.
+    - Every message must have a non-empty string 'text'.
+    - Existing 'id' values must be non-null str/int (not bool/float/list/dict) and unique.
+    - IDs are auto-assigned only when genuinely absent, avoiding collisions.
+    """
+    if not isinstance(messages, list):
+        raise ValueError(f"Input must be a JSON array, got {type(messages).__name__}")
+
+    used_keys: set[tuple[str, Any]] = set()
+    used_ints: set[int] = set()
+    explicit_msgs: list[tuple[int, dict[str, Any], bool]] = []
+
+    for idx, msg in enumerate(messages, start=1):
+        if not isinstance(msg, dict):
+            raise ValueError(f"Message[{idx - 1}] must be a JSON object, got {type(msg).__name__}")
+        if "text" not in msg or not isinstance(msg["text"], str):
+            raise ValueError(
+                f"Message[{idx - 1}] must have a string 'text' field, got {msg.get('text')!r}"
+            )
+        if not msg["text"].strip():
+            raise ValueError(f"Message[{idx - 1}] has empty/whitespace-only 'text'")
+
+        has_id = "id" in msg
+        if has_id:
+            mid = msg["id"]
+            if mid is None or isinstance(mid, bool) or not isinstance(mid, (str, int)):
+                raise ValueError(
+                    f"Message[{idx - 1}] has invalid 'id': expected non-null str or int, "
+                    f"got {mid!r} ({type(mid).__name__})"
+                )
+            key = (type(mid).__name__, mid)
+            if key in used_keys:
+                raise ValueError(f"Duplicate input message ID: {mid!r}")
+            used_keys.add(key)
+            if isinstance(mid, int):
+                used_ints.add(mid)
+        explicit_msgs.append((idx, msg, has_id))
+
+    normalized: list[dict[str, Any]] = []
+    next_id = 1
+    for _idx, msg, has_id in explicit_msgs:
+        if has_id:
+            normalized.append(msg)
+        else:
+            while next_id in used_ints:
+                next_id += 1
+            used_ints.add(next_id)
+            used_keys.add(("int", next_id))
+            normalized.append({**msg, "id": next_id})
+            next_id += 1
+
+    return normalized
+
+
 def load_messages(path: Path) -> list[dict[str, Any]]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        raise ValueError(f"Expected a JSON array in {path}")
-    return data
+    return validate_input_messages(data)
 
 
 def format_table(records: list[dict[str, Any]], reasons_map: dict[Any, list[str]] | None = None) -> str:
@@ -94,7 +149,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: input file not found: {args.input}", file=sys.stderr)
         return 1
 
-    messages = load_messages(args.input)
+    try:
+        normalized_messages = load_messages(args.input)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"Error: invalid input file {args.input}: {exc}", file=sys.stderr)
+        return 1
+
     results: list[dict[str, Any]] = []
     reasons_map: dict[Any, list[str]] = {}
     total_in = 0
@@ -109,16 +169,6 @@ def main(argv: list[str] | None = None) -> int:
     if use_gemini and not api_key:
         print("Error: GEMINI_API_KEY environment variable is not set.", file=sys.stderr)
         return 1
-
-    # Ensure every message has an id (never crash on unseen files omitting "id")
-    normalized_messages = []
-    for idx, msg in enumerate(messages, start=1):
-        if isinstance(msg, dict) and "id" in msg:
-            normalized_messages.append(msg)
-        elif isinstance(msg, dict):
-            normalized_messages.append({**msg, "id": idx})
-        else:
-            normalized_messages.append({"id": idx, "text": str(msg)})
 
     if use_gemini and args.batch_size > 1:
         backend_used = f"gemini:{selected_model}"
