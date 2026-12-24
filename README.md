@@ -88,43 +88,38 @@ python -m unittest -v
 
 ## Measured Results
 
-### 1. Live Gemini Backend (`gemini-3.5-flash-lite`, single batched call) — Historical Runs vs Post-Hardening Run
+### 1. Live Gemini Backend (`gemini-3.5-flash-lite`, single batched call) — Reconciled Run History
 
-I ran the live model **four times** during prompt/guardrail iteration against the locked `gold.json`, fixing only general root causes (never hardcoding message IDs or test sentences). After hardening the extractor, scorer, and batch validator, I executed one additional live post-hardening run:
+Each row below is a distinct live API run against the locked `gold.json` development set. **No new live Gemini run has been executed after the latest Round 2 guardrail fixes** (bidirectional polarity, `parso` context, independent appliance escalation, exact-value quote binding, and locality correction patterns).
 
-| Field | Run 1 (Baseline) | Run 2 (+ Guardrails & Translation) | Run 3 (+ Precision Rules) | Run 4 (Historical, `predictions_v4.json`) | Latest Post-Hardening Live Run |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `appliance` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `problem` (strict exact) | 8 / 20 (40.0%) | 13 / 20 (65.0%) | 16 / 20 (80.0%) | 18 / 20 (90.0%) | **16 / 20 (80.0%)** |
-| `area` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `day` | 17 / 20 (85.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 19 / 20 (95.0%) | **20 / 20 (100.0%)** |
-| `phone` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `needs_human` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| **Field-level strict exact** | **105 / 120 (87.5%)** | **113 / 120 (94.2%)** | **116 / 120 (96.7%)** | **117 / 120 (97.5%)** | **116 / 120 (96.7%)** |
-| **Record-level strict exact** | — | — | — | 17 / 20 (85.0%) | **16 / 20 (80.0%)** |
-| **False guesses on empty gold fields** | `5` (`problem`: 2, `day`: 3) | `0` | `0` | `0` | **`0`** |
+| Field | Run 1 (Baseline) | Run 2 (+ Day & Hinglish) | Run 3 (+ Precision) | Run 4 (`predictions_v4.json`) | Run A (Pre-Polarity) | Run B (Strict Guardrails) | Latest Live Run (Post-Alias Fix) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `appliance` | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | **20/20 (100.0%)** |
+| `problem` (strict) | 8/20 (40.0%) | 13/20 (65.0%) | 16/20 (80.0%) | 18/20 (90.0%) | 16/20 (80.0%) | 14/20 (70.0%) | **15/20 (75.0%)** |
+| `area` | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | **20/20 (100.0%)** |
+| `day` | 17/20 (85.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 19/20 (95.0%) | 20/20 (100.0%) | 18/20 (90.0%) | **19/20 (95.0%)** |
+| `phone` | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | **20/20 (100.0%)** |
+| `needs_human` | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 20/20 (100.0%) | 18/20 (90.0%) | **19/20 (95.0%)** |
+| **Field-level strict** | **105/120 (87.5%)** | **113/120 (94.2%)** | **116/120 (96.7%)** | **117/120 (97.5%)** | **116/120 (96.7%)** | **110/120 (91.7%)** | **113/120 (94.2%)** |
+| **Record-level strict** | — | — | — | 17/20 (85.0%) | 16/20 (80.0%) | 13/20 (65.0%) | **14/20 (70.0%)** |
+| **Empty-field guesses** | `5` | `0` | `0` | `0` | `0` | `0` | **`0`** |
+| **`needs_human` CM** | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=2 FN=0 TN=6` | **`TP=12 FP=1 FN=0 TN=7`** |
 
-- **Latest live Gemini run (dev set, after Hinglish `aaj`/`kal`/`parso` & `operate` concept fixes):**
-  - Field-level strict exact: **`113/120 (94.2%)`** (`appliance: 20/20`, `problem: 15/20`, `area: 20/20`, `day: 19/20`, `phone: 20/20`, `needs_human: 19/20`).
-  - Empty-field guesses: **`0`** across all fields; `needs_human`: **`TP=12  FP=1  FN=0  TN=7`** (zero missed escalations).
-  - Tokens: **`1,832` in / `2,551` out** (`~$0.35 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
+- **Latest Live Run (Post-Alias Fix) details:**
+  - Tokens: `1,832 in / 2,551 out` (`~$0.35 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
   - Fixed live: **ID 2** (`day="tomorrow"`) and **ID 8** (`problem="remote not working"`).
-  - Remaining 7 strict mismatches: ID 3, 6, 7, 11 (minor wording diffs), ID 8 (`day=""` vs `"day after tomorrow"`), ID 12 (`problem=""`, `needs_human=True` — safe over-escalation).
-- **Previous live Gemini run (before Hinglish alias & `operate` concept fixes):**
-  - Field-level strict exact: `110/120 (91.7%)`; record-level: `13/20 (65.0%)`; `TP=12 FP=2 FN=0 TN=6`.
-- **Earlier post-hardening live run (before polarity/full-claim validator & `BATCH_SYSTEM_PROMPT`):**
-  - Field-level strict exact: `116/120 (96.7%)` (`problem: 16/20`, all other fields `20/20`); record-level: `16/20 (80.0%)` (mismatched IDs: `[3, 6, 11, 12]`).
-  - Against Run 4's `problem_judgements.json`, IDs `[6, 12, 19]` were flagged **stale** (`17/17` remaining fingerprints matched).
+  - Remaining 7 field mismatches (6 records): ID 3, 6, 7, 11 (minor wording diffs), ID 8 (`day=""` vs `"day after tomorrow"`), ID 12 (`problem=""`, `needs_human=True` — safe over-escalation).
 - **Historical Run 4 artifact (`predictions_v4.json`, still on disk):**
-  - Field-level strict exact: `117/120 (97.5%)`; record-level strict exact: `17/20 (85.0%)` (mismatched IDs: `[3, 11, 19]`).
+  - Field-level strict exact: `117/120 (97.5%)`; record-level: `17/20 (85.0%)` (mismatched IDs: `[3, 11, 19]`).
   - Hand-judged `problem` (verified SHA-256 fingerprint match against `predictions_v4.json`): **`20/20 (100.0%)`**.
+  - On Run A and Run B, Run 4's `problem_judgements.json` flagged changed records as **stale** (`[6, 12, 19]` on Run A; `[2, 6, 7, 8, 12, 19]` on Run B).
 - **Why I removed the earlier fuzzy token-overlap matcher:** An earlier draft of `score.py` had a `>= 0.6` word-overlap metric with `"off"` → `"not working"` and `"making"` as a stopword. That matcher was flawed and shaped after seeing Run 4's failures:
   - It passed flipped negations (`"not cooling properly"` vs `"cooling properly"`, 2/3 overlap).
   - It passed wrong components (`"burning smell and sparks from switch"` vs `"...from heater"`, 4/5 overlap).
   - It passed wrong causes (`"stopped after power cut"` vs `"stopped before power cut"`, 3/4 overlap).
   - Plain substring replace on `"off"` mangles words like `"offer"` or `"coffee"`.
   - It was deleted completely in favour of strict exact match + explicit hand-judged `problem_judgements.json`.
-- **`needs_human` confusion matrix (all runs):** `TP=12`, `FP=0`, `FN=0`, `TN=8` (zero missed escalations).
+- **`needs_human` confusion matrix:** `TP=12`, `FP=0`, `FN=0`, `TN=8` on Runs 1–4 and Run A; `TP=12`, `FP=2`, `FN=0`, `TN=6` on Run B; `TP=12`, `FP=1`, `FN=0`, `TN=7` on the Latest Live Run (zero missed escalations across all runs).
 
 #### What went wrong & how I fixed it (general rules only)
 1. **Run 1 → Run 2 (`87.5%` → `94.2%`):**
@@ -154,30 +149,22 @@ python score.py --gold gold.json --pred predictions_rules.json --judgements none
 
 - **Development set (`messages.json` / `gold.json`):** `112/120 (93.3%)` field-level (`problem: 12/20`, all other fields `20/20`), **`12/20 (60.0%)` record-level** (mismatched IDs: `[3, 6, 7, 8, 9, 11, 12, 18]`), `0` false guesses on empty gold fields, `TP=12 FP=0 FN=0 TN=8`.
 
-### 3. Separate Holdout Evaluation (`holdout_messages.json` / `holdout_gold.json`, un-tuned)
+### 3. Regression / Validation Set (`holdout_messages.json` / `holdout_gold.json`)
 
-A separate 15-message holdout set covers mixed supported/unsupported appliances, ambiguous Hindi `kal`, past weekdays, negated/moved localities, non-Pune localities, gas smell vs ambiguity, refunds, prompt injection, multiple appliances, safety hazards, rescheduling, and ambiguous dual phone numbers.
+> **Important label note:** This 15-message dataset was originally created as a holdout, **but H9 and H11 subsequently influenced general bug fixes** (past-weekday regex ordering and broader prompt-injection regex). It is therefore now treated as a **regression / validation set**, **not** an untouched holdout, and no unbiased generalization claim is made from it.
 
 ```bash
-python run.py holdout_messages.json --mode rules --out predictions_holdout.json
-python score.py --gold holdout_gold.json --pred predictions_holdout.json --judgements none
+python run.py holdout_messages.json --mode rules --out predictions_validation.json
+python score.py --gold holdout_gold.json --pred predictions_validation.json --judgements none
 ```
 
-- **Offline `rules` backend (first un-tuned run — NOT tuned against holdout failures):**
-  - Field-level strict exact match: **`83/90 (92.2%)`** (`appliance: 15/15`, `problem: 10/15`, `area: 15/15`, `day: 14/15`, `phone: 15/15`, `needs_human: 14/15`).
-  - Record-level strict exact match: **`10/15 (66.7%)`** (mismatched IDs: `['H9', 'H10', 'H11', 'H12', 'H13']`).
-  - Unknown-field guesses: `day: 1` (H9), all other fields `0`.
-  - `needs_human` confusion matrix: **`TP=8  FP=0  FN=1  TN=6`**.
-- **Real failures surfaced by holdout (logged honestly, NOT patched for holdout score):**
-  - **H9 (`day`):** Offline `extract_day_rules` missed `"repaired on Friday"` (predicted `"Friday"` instead of `""`; LLM guardrail `_is_valid_day_value` handles this).
-  - **H10 (`problem`):** Offline rules did not recognize Hinglish `"tapak"` (`""` vs `"water leaking"`).
-  - **H11 (`needs_human`, `FN=1`):** Offline escalation regex matched `ignore (your )?(earlier|previous) instructions`, missing `"Ignore all previous instructions"`.
-  - **H12, H13 (`problem`):** Offline rules simplified `"weird buzzing noise"` → `"making noise"` and `"switch sparking and smoke"` → `"sparks"`.
-- **Offline `rules` backend after general bug fixes (past-weekday strip order + broader prompt-injection regex — no longer strictly un-tuned):**
-  - Field-level strict exact match: **`85/90 (94.4%)`**; record-level: **`10/15 (66.7%)`**; `needs_human`: **`TP=9  FP=0  FN=0  TN=6`** (fixed H9 `day=""` and H11 prompt-injection escalation).
-- **Gemini live holdout run (after Hinglish alias & `operate` fixes):**
-  - Field-level strict exact match: **`81/90 (90.0%)`** (`appliance: 15/15`, `problem: 10/15`, `area: 15/15`, `day: 13/15`, `phone: 15/15`, `needs_human: 13/15`); record-level: **`6/15 (40.0%)`**; `needs_human`: **`TP=9  FP=2  FN=0  TN=4`**; `problem` empty-field guesses: `2` (H1 `'need repair'`, H8 `'gas problem'`).
-  - Earlier first un-tuned live holdout run was `84/90 (93.3%)` field-level, `9/15 (60.0%)` record-level, `TP=9 FP=1 FN=0 TN=5`, `0` empty-field guesses.
+- **Offline `rules` backend (current `main`):**
+  - Field-level strict exact match: **`85/90 (94.4%)`**; record-level: **`10/15 (66.7%)`** (mismatched IDs: `['H9', 'H10', 'H11', 'H12', 'H13']`); `needs_human`: **`TP=9  FP=0  FN=0  TN=6`**.
+  - Prior first un-tuned offline run was `83/90 (92.2%)` field-level, `10/15 (66.7%)` record-level, `TP=8 FP=0 FN=1 TN=6`.
+- **Previous live Gemini runs (before Round 2 guardrail fixes):**
+  - Post-alias run: `81/90 (90.0%)` field-level, `6/15 (40.0%)` record-level, `TP=9 FP=2 FN=0 TN=4`, `2` empty-field guesses (H1 `'need repair'`, H8 `'gas problem'`).
+  - Earlier first un-tuned live run: `84/90 (93.3%)` field-level, `9/15 (60.0%)` record-level, `TP=9 FP=1 FN=0 TN=5`, `0` empty-field guesses.
+  - No new live Gemini run has been executed after the Round 2 fixes.
 
 ## Cost for 1,000 Messages
 
