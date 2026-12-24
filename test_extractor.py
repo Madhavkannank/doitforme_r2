@@ -718,14 +718,24 @@ class TestAreaUnsupportedEscalationAndDayValidation(unittest.TestCase):
         )
         self.assertEqual(rec_kal["day"], "tomorrow")
 
-        rec_parso, _ = apply_guardrails(
+        # Without a future verb, bare 'parso dopahar ko' is treated as ambiguous (strict trade-off).
+        rec_parso_amb, _ = apply_guardrails(
             633,
             "AC ka remote kaam nahi kar raha, Aundh, parso dopahar ko",
             {"appliance": "AC", "appliance_quote": "AC", "problem": "remote not working", "problem_quote": "remote kaam nahi kar raha", "day": "day after tomorrow", "day_quote": "parso dopahar ko", "needs_human": False},
             verify_quotes=True,
         )
-        self.assertEqual(rec_parso["day"], "day after tomorrow")
-        self.assertEqual(rec_parso["problem"], "remote not working")
+        self.assertEqual(rec_parso_amb["day"], "")
+        self.assertEqual(rec_parso_amb["problem"], "remote not working")
+
+        # With an explicit future verb, 'parso dopahar ko bhejo' is accepted.
+        rec_parso_fut, _ = apply_guardrails(
+            636,
+            "AC ka remote kaam nahi kar raha, Aundh, parso dopahar ko bhejo",
+            {"appliance": "AC", "appliance_quote": "AC", "problem": "remote not working", "problem_quote": "remote kaam nahi kar raha", "day": "day after tomorrow", "day_quote": "parso dopahar ko", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_parso_fut["day"], "day after tomorrow")
 
         # Offline past-weekday and "ignore all previous instructions" checks
         rec_past_offline, _, _ = extract_rules({"id": 634, "text": "It was repaired on Friday, now leaking again"})
@@ -956,6 +966,147 @@ class TestCorrectnessHardeningRound2(unittest.TestCase):
                         verify_quotes=True,
                     )
                     self.assertEqual(rec_new["area"], expected)
+
+
+class TestContextualTemporalAndClausePolarity(unittest.TestCase):
+    def test_parso_ko_past_vs_future_symmetric(self) -> None:
+        cases = [
+            ("parso ko repair hua", ""),
+            ("parso ko fridge kharab hua", ""),
+            ("parso ko technician bhejo", "day after tomorrow"),
+            ("AC kharab hai, parso", ""),
+            ("parso dopahar ko bhejo", "day after tomorrow"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                # Offline extraction
+                self.assertEqual(extract_rules({"id": 801, "text": text})[0]["day"], expected)
+                # Gemini guardrail path
+                rec_llm, _ = apply_guardrails(
+                    802,
+                    text,
+                    {
+                        "day": "day after tomorrow",
+                        "day_quote": "parso",
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_llm["day"], expected)
+
+    def test_mixed_historical_and_future_weekdays_symmetric(self) -> None:
+        cases = [
+            ("The technician visited last Monday. Please send someone Friday.", "Friday"),
+            ("Parso ko repair hua, please send someone Friday.", "Friday"),
+            ("Technician visited Monday, send another one Wednesday.", "Wednesday"),
+            ("Fridge stopped last Tuesday; please send someone this Friday.", "Friday"),
+            ("parso ko repair hua tha, lekin kal bhejo", "tomorrow"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_rules({"id": 810, "text": text})[0]["day"], expected)
+                # LLM guardrail accepts the actual future day
+                tok_quote = "kal" if expected == "tomorrow" else expected
+                rec_ok, _ = apply_guardrails(
+                    811,
+                    text,
+                    {
+                        "day": expected,
+                        "day_quote": tok_quote,
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_ok["day"], expected)
+
+        # LLM guardrail MUST reject historical weekday even when present in message
+        rec_past, _ = apply_guardrails(
+            812,
+            "Technician visited Monday, send another one Wednesday.",
+            {"day": "Monday", "day_quote": "Monday", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_past["day"], "")
+
+    def test_clause_level_polarity_accepts_current_state_and_rejects_flips(self) -> None:
+        # Valid current-state positive claim despite past negative clause
+        rec_ok1, _ = apply_guardrails(
+            820,
+            "AC stopped yesterday, but now it is working.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "working",
+                "problem_quote": "AC stopped yesterday, but now it is working.",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ok1["problem"], "working")
+
+        rec_ok2, _ = apply_guardrails(
+            821,
+            "AC was not cooling yesterday, now it is working.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "working",
+                "problem_quote": "AC was not cooling yesterday, now it is working.",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ok2["problem"], "working")
+
+        # Hinglish contrast clause: "kal thanda nahi tha, ab kaam kar raha hai" -> "working"
+        rec_hi, _ = apply_guardrails(
+            822,
+            "kal thanda nahi tha, ab kaam kar raha hai",
+            {
+                "problem": "working",
+                "problem_quote": "kal thanda nahi tha, ab kaam kar raha hai",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_hi["problem"], "working")
+
+        # Flipped negative claim against current positive clause MUST still be rejected
+        rec_flip, _ = apply_guardrails(
+            823,
+            "AC stopped yesterday, but now it is working.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not working",
+                "problem_quote": "now it is working",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_flip["problem"], "")
+        self.assertTrue(rec_flip["needs_human"])
+
+    def test_incomplete_llm_cannot_downgrade_safety_floor_on_mixed_message(self) -> None:
+        text = "Parso ko repair hua, ab AC and microwave spark kar rahe hai, Monday bhejo"
+        rec_rules, _, _ = extract_rules({"id": 830, "text": text})
+        self.assertEqual(rec_rules["day"], "Monday")
+        self.assertTrue(rec_rules["needs_human"])
+
+        rec_llm, _ = apply_guardrails(
+            831,
+            text,
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "day": "Monday",
+                "day_quote": "Monday",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_llm["day"], "Monday")
+        self.assertTrue(rec_llm["needs_human"])
 
 
 if __name__ == "__main__":
