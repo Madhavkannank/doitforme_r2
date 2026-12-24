@@ -82,22 +82,31 @@ python -m unittest -v
 
 ## Measured Results
 
-### 1. Live Gemini Backend (`gemini-3.5-flash-lite`, single batched call) — Iteration History
+### 1. Live Gemini Backend (`gemini-3.5-flash-lite`, single batched call) — Historical Runs vs Post-Hardening Run
 
-I ran the live model **four times** against the exact same locked `gold.json`, fixing only **general root causes** (never hardcoding message IDs or test sentences):
+I ran the live model **four times** during prompt/guardrail iteration against the locked `gold.json`, fixing only general root causes (never hardcoding message IDs or test sentences). After hardening the extractor, scorer, and batch validator, I executed one additional live post-hardening run:
 
-| Field | Run 1 (Baseline) | Run 2 (+ Guardrails & Translation) | Run 3 (+ Precision Rules) | Run 4 (+ Context & Servicing Rule) |
-| --- | ---: | ---: | ---: | ---: |
-| `appliance` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `problem` (strict exact) | 8 / 20 (40.0%) | 13 / 20 (65.0%) | 16 / 20 (80.0%) | **18 / 20 (90.0%)** |
-| `area` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `day` | 17 / 20 (85.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **19 / 20 (95.0%)** |
-| `phone` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| `needs_human` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
-| **ALL FIELDS (strict exact)** | **105 / 120 (87.5%)** | **113 / 120 (94.2%)** | **116 / 120 (96.7%)** | **117 / 120 (97.5%)** |
-| **False guesses on empty gold fields** | `5` (`problem`: 2, `day`: 3) | `0` | `0` | **`0`** |
+| Field | Run 1 (Baseline) | Run 2 (+ Guardrails & Translation) | Run 3 (+ Precision Rules) | Run 4 (Historical, `predictions_v4.json`) | Latest Post-Hardening Live Run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `appliance` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
+| `problem` (strict exact) | 8 / 20 (40.0%) | 13 / 20 (65.0%) | 16 / 20 (80.0%) | 18 / 20 (90.0%) | **16 / 20 (80.0%)** |
+| `area` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
+| `day` | 17 / 20 (85.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 19 / 20 (95.0%) | **20 / 20 (100.0%)** |
+| `phone` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
+| `needs_human` | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | 20 / 20 (100.0%) | **20 / 20 (100.0%)** |
+| **Field-level strict exact** | **105 / 120 (87.5%)** | **113 / 120 (94.2%)** | **116 / 120 (96.7%)** | **117 / 120 (97.5%)** | **116 / 120 (96.7%)** |
+| **Record-level strict exact** | — | — | — | 17 / 20 (85.0%) | **16 / 20 (80.0%)** |
+| **False guesses on empty gold fields** | `5` (`problem`: 2, `day`: 3) | `0` | `0` | `0` | **`0`** |
 
-- **Hand-judged `problem` (Run 4, from `problem_judgements.json`):** `20/20` — `problem` strict exact match is **`18/20 (90.0%)`**, and overall strict exact match is **`117/120 (97.5%)`**. The two non-exact `problem` predictions (`"making loud noise while spinning"` on ID 3 and `"light inside is off"` on ID 11) keep the exact symptom, component, and context.
+- **Latest post-hardening live run strict mismatches (4 records — `16/20` record-level exact):**
+  - ID 3 (`problem`): `gold="loud noise while spinning"`, `pred="making loud noise while spinning"`
+  - ID 6 (`problem`): `gold="stopped after power cut"`, `pred="stopped"`
+  - ID 11 (`problem`): `gold="inside light not working"`, `pred="light inside is off"`
+  - ID 12 (`problem`): `gold="door locked"`, `pred="door lock"`
+  - Against Run 4's `problem_judgements.json`, IDs `[6, 12, 19]` were flagged **stale** (`17/17` remaining fingerprints matched; not reported as `20/20` for that run).
+- **Historical Run 4 artifact (`predictions_v4.json`, still on disk):**
+  - Field-level strict exact: `117/120 (97.5%)`; record-level strict exact: `17/20 (85.0%)` (mismatched IDs: `[3, 11, 19]`).
+  - Hand-judged `problem` (verified SHA-256 fingerprint match against `predictions_v4.json`): **`20/20 (100.0%)`**.
 - **Why I removed the earlier fuzzy token-overlap matcher:** An earlier draft of `score.py` had a `>= 0.6` word-overlap metric with `"off"` → `"not working"` and `"making"` as a stopword. That matcher was flawed and shaped after seeing Run 4's failures:
   - It passed flipped negations (`"not cooling properly"` vs `"cooling properly"`, 2/3 overlap).
   - It passed wrong components (`"burning smell and sparks from switch"` vs `"...from heater"`, 4/5 overlap).
@@ -125,16 +134,23 @@ I ran the live model **four times** against the exact same locked `gold.json`, f
 
 ### 2. Offline Fallback (`rules` backend, no API key)
 
-The offline `rules` fallback uses only **general domain keywords** (no sample-specific multi-word phrases from `messages.json`) so it never crashes when `GEMINI_API_KEY` is missing or an API call fails. Its strict exact-match table is intentionally **not** used as a headline score — it is only a safe offline fallback (`python score.py --mode rules`). After removing sample-specific defect phrases, it scores `12/20 (60.0%)` on `problem` (`112/120 = 93.3%` overall) with `0` false guesses on empty gold fields.
+The offline `rules` fallback uses only **general domain keywords** (no sample-specific multi-word phrases from `messages.json`) so it never crashes when `GEMINI_API_KEY` is missing or an API call fails. Its strict exact-match table is intentionally **not** used as a headline score — it is only a safe offline fallback:
+
+```bash
+python run.py messages.json --mode rules --out predictions_rules.json
+python score.py --pred predictions_rules.json --judgements none
+```
+
+After removing sample-specific defect phrases and splitting gas/refrigerant classification, it scores `12/20 (60.0%)` on `problem` (`112/120 = 93.3%` field-level strict exact match) with `0` false guesses on empty gold fields.
 
 ## Cost for 1,000 Messages
 
 - **Offline `rules` backend:** **\$0.00 / 1,000 messages** (runs locally on CPU, zero API calls).
-- **Gemini API backend (`gemini-3.5-flash-lite`, batched `--batch-size 20`):** Measured on the actual Run 4 (20 messages):
-  - Actual tokens for 20 messages: **`1,668` input / `1,866` output**
-  - Projected for 1,000 messages: **`~83,400` input / `~93,300` output**
+- **Gemini API backend (`gemini-3.5-flash-lite`, batched `--batch-size 20`):** Measured on the latest post-hardening live run (20 messages):
+  - Actual tokens for 20 messages: **`1,757` input / `2,545` output**
+  - Projected for 1,000 messages: **`~87,850` input / `~127,250` output**
   - Paid-tier pricing for **Gemini 3.5 Flash-Lite** (source: [ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing), checked `2026-12-24`): **`$0.30 / 1M` input**, **`$2.50 / 1M` output (including thinking tokens)**, and **`$0.03 / 1M` context cache read** (`$1.00 / 1M / hr` storage). A rate-limited free tier is also available.
-  - Estimated cost: **`~$0.26 / 1,000 messages`** (verify current billing rates on Google AI Studio before production use).
+  - Estimated cost: **`~$0.34 / 1,000 messages`** (historical Run 4 used `1,668 in / 1,866 out`, `~$0.26 / 1,000`; verify current billing rates on Google AI Studio before production use).
 
 ## Recording (2–3 minutes)
 
@@ -142,7 +158,9 @@ The offline `rules` fallback uses only **general domain keywords** (no sample-sp
 
 ## What's Missing
 
-- **Non-deterministic LLM output:** The Gemini request sets `temperature: 0.0`, which lowers sampling randomness but does **not** guarantee deterministic output across calls (the API/model may still vary output or omit a field, as seen on ID 19 `day` in Run 4).
+- **Non-deterministic LLM output:** Per official Google documentation, `gemini-3.5-flash-lite` **ignores** custom `temperature`, `top_P`, and `top_K` values (and rejects frequency/presence penalties), so `temperature` has been removed from `generationConfig`. Output is steered through system instructions only and is **not** guaranteed deterministic across calls (for example, ID 19 `day` was `""` in Run 4 and `"today"` in the latest post-hardening run).
+- **Semantic evidence validator is conservative:** `_validate_problem_evidence()` catches non-symptom quotes (locations, appliances, dates, scheduling, filler) and unrelated quotes, using direct token overlap plus a small English/Hinglish concept map. Unfamiliar slang or indirect paraphrases without shared tokens/concepts are cleared and escalated to human review rather than guessed.
+- **No live re-run after removing `temperature` and adding semantic `problem_quote` validation:** Those latest changes are verified by the `37/37` mocked unit tests and offline workflow, not yet re-executed against the live Gemini API.
 - **Offline `rules` coverage is finite:** Pune localities outside `PUNE_LOCALITIES`, spelling mistakes, Devanagari script, and novel defect descriptions are left blank or missed in offline mode.
 - **No double-booking / calendar slot manager:** this tool only extracts structured booking fields; preventing double-bookings requires a separate scheduler/store.
 - **No WhatsApp/SMS/email integration:** CLI reads from a JSON file only.
@@ -159,4 +177,5 @@ The offline `rules` fallback uses only **general domain keywords** (no sample-sp
   - Ran `python -m unittest -v`, `python run.py messages.json --show-reasons`, and `python score.py` (fixing a plural regex bug in `UNSUPPORTED_APPLIANCE_PATTERNS` caught by the unit test).
   - Probed live Gemini Flash models against the user's `.env` key (`gemini-2.5-flash` returned `404` for new users; `gemini-3.5-flash-lite` responded in `0.88s`), updated the default model, added retry/backoff and `extract_gemini_batch` (`--batch-size 20`), iterated live across four runs using only general rules (`105/120 = 87.5%` → `113/120 = 94.2%` → `116/120 = 96.7%` → `117/120 = 97.5%` strict exact match, `0` false guesses on empty gold fields), removed the flawed fuzzy word-overlap scorer after review, aligned `score.py` to use the same batched path as `run.py`, added `problem_judgements.json` for explicit hand-judged `problem` marking, and updated unit tests and this `README.md`.
   - Hardened for unseen inputs: added `appliance_quote` grounding check, past-tense Hindi `kal` disambiguation (`_kal_is_past_or_ambiguous`), batch-to-single-message fallback with missing-`id` handling in `run.py`, removed sample-specific phrases from `extract_problem_rules`, updated the `run.py` pricing citation for Gemini 3.5 Flash-Lite, and added unit tests.
-  - Hardened scorer and batch safety: strict JSON boolean parsing (rejects `"false"`/`0`/`1`), full duplicate/missing/extra ID validation, SHA-256 prediction-fingerprinted `problem_judgements.json` (flags stale & legacy entries), removed duplicated extraction code from `score.py`, added `problem_quote` evidence check with escalation on missing/invalid evidence, distinguished gas smell/leak/low-gas/ambiguous cases, removed positional batch fallback with strict batch ID validation, and expanded the mocked regression/adversarial suite (`26/26 OK`).
+  - Hardened scorer and batch safety: strict JSON boolean parsing (rejects `"false"`/`0`/`1`), full duplicate/missing/extra ID validation, SHA-256 prediction-fingerprinted `problem_judgements.json` (flags stale & legacy entries), removed duplicated extraction code from `score.py`, added `problem_quote` evidence check with escalation on missing/invalid evidence, distinguished gas smell/leak/low-gas/ambiguous cases, removed positional batch fallback with strict batch ID validation, and expanded the mocked regression/adversarial suite.
+  - Strengthened semantic `problem_quote` validation (`_validate_problem_evidence()`), removed unsupported `temperature: 0.0` from Gemini 3.5 Flash-Lite `generationConfig`, added semantic/injection unit tests (`37/37 OK`), synchronized README metrics (`116/120` post-hardening vs `117/120` historical Run 4), and fixed the offline scoring command documentation.
