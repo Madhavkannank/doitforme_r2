@@ -7,11 +7,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from extractor import (
+    BATCH_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
     apply_guardrails,
     extract_gemini_batch,
     extract_rules,
     resolve_phone,
 )
+from run import validate_input_messages
 from score import prediction_fingerprint, score_records
 
 
@@ -598,6 +601,172 @@ class TestSemanticProblemEvidence(unittest.TestCase):
         rec, _ = self._check("AC has odd clicking relay chatter", "clicking relay chatter", "clicking relay chatter")
         self.assertEqual(rec["problem"], "clicking relay chatter")
         self.assertFalse(rec["needs_human"])
+
+    def test_polarity_and_full_claim_checks_reject_false_positives(self) -> None:
+        cases = [
+            ("AC is cooling", "not cooling", "cooling"),
+            ("Fridge compressor is fine", "compressor failure", "compressor"),
+            ("Switch is working", "switch not working", "switch"),
+            ("Fridge stopped yesterday", "stopped after power cut", "stopped"),
+            ("paani bottle inside fridge", "water leaking", "paani"),
+            ("ice tray is full", "not cooling", "ice"),
+        ]
+        for text, problem, quote in cases:
+            with self.subTest(text=text, problem=problem, quote=quote):
+                rec, _ = self._check(text, problem, quote)
+                self.assertEqual(rec["problem"], "")
+                self.assertTrue(rec["needs_human"])
+
+
+class TestAreaUnsupportedEscalationAndDayValidation(unittest.TestCase):
+    def test_area_allowlist_and_negation_and_move(self) -> None:
+        self.assertEqual(extract_rules({"id": 601, "text": "area is Bangalore not Chennai. AC not cooling"})[0]["area"], "")
+        self.assertEqual(extract_rules({"id": 602, "text": "I am not in Baner, I am in Wakad. AC not cooling"})[0]["area"], "Wakad")
+        self.assertEqual(extract_rules({"id": 603, "text": "I moved from Baner to Wakad. AC not cooling"})[0]["area"], "Wakad")
+        self.assertEqual(extract_rules({"id": 604, "text": "AC in Kothrud"})[0]["area"], "Kothrud")
+        self.assertEqual(extract_rules({"id": 605, "text": "AC in Atlantis Colony"})[0]["area"], "")
+
+        # LLM guardrails must enforce identical locality policy
+        rec_non_pune, _ = apply_guardrails(
+            606,
+            "AC in Bangalore",
+            {"appliance": "AC", "appliance_quote": "AC", "area": "Bangalore", "area_quote": "Bangalore", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_non_pune["area"], "")
+
+        rec_negated, _ = apply_guardrails(
+            607,
+            "I am not in Baner, I am in Wakad",
+            {"appliance": "AC", "appliance_quote": "AC", "area": "Baner", "area_quote": "Baner", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_negated["area"], "")
+
+        rec_old, _ = apply_guardrails(
+            608,
+            "I moved from Baner to Wakad",
+            {"appliance": "AC", "appliance_quote": "AC", "area": "Baner", "area_quote": "Baner", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_old["area"], "")
+
+    def test_mixed_supported_and_unsupported_appliances_escalate(self) -> None:
+        rec, notes, _ = extract_rules({"id": 610, "text": "My AC and microwave both need repair."})
+        self.assertEqual(rec["appliance"], "AC")
+        self.assertTrue(rec["needs_human"])
+        self.assertIn("unsupported appliance", notes)
+
+    def test_missing_or_invalid_needs_human_and_empty_message_escalate(self) -> None:
+        # Missing needs_human key -> MUST escalate (never default to False)
+        rec_missing, notes_missing = apply_guardrails(
+            620,
+            "AC not cooling in Kothrud",
+            {"appliance": "AC", "appliance_quote": "AC", "problem": "not cooling", "problem_quote": "not cooling", "area": "Kothrud", "area_quote": "Kothrud"},
+            verify_quotes=True,
+        )
+        self.assertTrue(rec_missing["needs_human"])
+        self.assertTrue(any("missing needs_human" in n for n in notes_missing))
+
+        # Invalid needs_human types -> MUST escalate
+        for bad_nh in (None, "false", "true", 0, 1):
+            with self.subTest(bad_nh=bad_nh):
+                rec_bad, _ = apply_guardrails(
+                    621,
+                    "AC not cooling",
+                    {"appliance": "AC", "appliance_quote": "AC", "needs_human": bad_nh},
+                    verify_quotes=True,
+                )
+                self.assertTrue(rec_bad["needs_human"])
+
+        # Empty / unintelligible message escalates in offline mode
+        for empty_text in ("", "   ", "???!!!"):
+            with self.subTest(empty_text=empty_text):
+                rec_empty, _, _ = extract_rules({"id": 622, "text": empty_text})
+                self.assertTrue(rec_empty["needs_human"])
+
+    def test_past_weekdays_rejected_in_llm_day_guardrail(self) -> None:
+        for text, day, quote in [
+            ("The technician visited last Monday. AC still not cooling.", "Monday", "Monday"),
+            ("AC stopped working since Tuesday.", "Tuesday", "Tuesday"),
+            ("It was repaired on Friday.", "Friday", "Friday"),
+        ]:
+            with self.subTest(text=text):
+                rec, _ = apply_guardrails(
+                    630,
+                    text,
+                    {"appliance": "AC", "appliance_quote": "AC", "day": day, "day_quote": quote, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["day"], "")
+
+        # Valid future weekday request still passes
+        rec_ok, _ = apply_guardrails(
+            631,
+            "Please send someone on Monday.",
+            {"appliance": "AC", "appliance_quote": "AC", "day": "Monday", "day_quote": "Monday", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ok["day"], "Monday")
+
+
+class TestSchemaValidationBatchPromptAndInputs(unittest.TestCase):
+    def test_scorer_rejects_missing_or_non_string_fields_and_computes_record_exact(self) -> None:
+        gold_empty = [{
+            "id": 1, "appliance": "", "problem": "", "area": "", "day": "", "phone": "", "needs_human": False,
+        }]
+        # Missing string fields must NOT score 6/6
+        with self.assertRaises(ValueError):
+            score_records(gold_empty, [{"id": 1, "needs_human": False}])
+        with self.assertRaises(ValueError):
+            prediction_fingerprint({"id": 1, "needs_human": False})
+
+        # Non-string values in string fields must be rejected
+        for bad in (None, 0, False, [], {}):
+            with self.subTest(bad=bad):
+                bad_pred = [{
+                    "id": 1, "appliance": bad, "problem": "", "area": "", "day": "", "phone": "", "needs_human": False,
+                }]
+                with self.assertRaises(ValueError):
+                    score_records(gold_empty, bad_pred)
+
+        # Record-level exact match
+        g = [
+            {"id": 1, "appliance": "AC", "problem": "not cooling", "area": "Baner", "day": "", "phone": "", "needs_human": False},
+            {"id": 2, "appliance": "fridge", "problem": "not cooling", "area": "Wakad", "day": "", "phone": "", "needs_human": False},
+        ]
+        p = [
+            {"id": 1, "appliance": "AC", "problem": "not cooling", "area": "Baner", "day": "", "phone": "", "needs_human": False},
+            {"id": 2, "appliance": "fridge", "problem": "warm", "area": "Wakad", "day": "", "phone": "", "needs_human": False},
+        ]
+        res = score_records(g, p)
+        self.assertEqual(res["record_exact_ok"], 1)
+        self.assertEqual(res["record_mismatch_ids"], [2])
+
+    def test_batch_system_prompt_is_distinct_and_array_oriented(self) -> None:
+        self.assertIn("single valid JSON object", SYSTEM_PROMPT)
+        self.assertIn("JSON ARRAY", BATCH_SYSTEM_PROMPT)
+        self.assertIn('"id"', BATCH_SYSTEM_PROMPT)
+        self.assertNotIn("single valid JSON object", BATCH_SYSTEM_PROMPT)
+
+    def test_run_input_validation(self) -> None:
+        for bad_input in (
+            {"not": "a list"},
+            ["raw string"],
+            [{"id": 1}],
+            [{"id": 1, "text": ""}],
+            [{"id": 1, "text": 123}],
+            [{"id": None, "text": "AC not cooling"}],
+            [{"id": True, "text": "AC not cooling"}],
+            [{"id": 1, "text": "AC"}, {"id": 1, "text": "fridge"}],
+        ):
+            with self.subTest(bad_input=bad_input):
+                with self.assertRaises(ValueError):
+                    validate_input_messages(bad_input)
+
+        # Auto-assigns non-colliding IDs only when absent
+        out = validate_input_messages([{"text": "AC"}, {"id": 1, "text": "fridge"}])
+        self.assertEqual([m["id"] for m in out], [2, 1])
 
 
 if __name__ == "__main__":
