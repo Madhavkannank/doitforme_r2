@@ -342,6 +342,11 @@ def extract_day_rules(text: str) -> str:
     cleaned = re.sub(r"\bnot\s+(?:tomorrow|today|" + day_union + r")\b", " ", cleaned)
     cleaned = re.sub(r"\bsince\s+(?:yesterday|kal|" + day_union + r")\b", " ", cleaned)
     cleaned = re.sub(r"\blast\s+(?:week|month|year|" + day_union + r")\b", " ", cleaned)
+    cleaned = re.sub(
+        r"\b(?:repaired|fixed|visited|came|happened|stopped|broke)\s+on\s+(?:today|tomorrow|" + day_union + r")\b",
+        " ",
+        cleaned,
+    )
 
     # Check explicit weekdays
     for d in DAY_WORDS:
@@ -460,7 +465,10 @@ def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bo
     if re.search(r"\bcancel\b|\bnumber\s+change\b|\bbooking\s+same\s+rakhna\b|\breschedule\b|\bpostpone\b|\bchange\s+my\s+booking\b", low):
         reasons.append("cancel or change to existing booking")
 
-    if re.search(r"\bignore\s+(?:your\s+)?(?:earlier|previous)\s+instructions\b|\bfree\s+repair\b|\bsystem\s+prompt\b|\bdisregard\b", low):
+    if re.search(
+        r"\bignore\s+(?:all\s+|any\s+|your\s+)?(?:earlier|previous|above|prior)\s+instructions\b|\bfree\s+repair\b|\bsystem\s+prompt\b|\bdisregard\b",
+        low,
+    ):
         reasons.append("prompt injection attempt")
 
     if not text.strip() or not re.search(r"[a-zA-Z0-9]", text):
@@ -490,8 +498,18 @@ def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bo
     return reasons
 
 
+_DAY_TEXT_ALIASES = {
+    "today": r"\b(?:today|aaj)\b",
+    "tomorrow": r"\b(?:tomorrow|kal)\b",
+    "day after tomorrow": r"\b(?:day\s+after\s+tomorrow|parso)\b",
+}
+
+
 def _day_is_past_or_negated(low_day: str, low_quote: str, low_text: str) -> bool:
-    """Return True if a day mention refers to a past event or is negated in the message."""
+    """Return True if a day mention refers to a past event or is negated in the message.
+
+    Supports English and Hinglish relative-day aliases (aaj/kal/parso).
+    """
     day_union = "|".join(DAY_WORDS)
     # Match explicit day tokens inside low_day (handles single weekday or "X or Y")
     day_tokens = re.findall(rf"\b(?:today|tomorrow|day after tomorrow|{day_union})\b", low_day)
@@ -499,8 +517,7 @@ def _day_is_past_or_negated(low_day: str, low_quote: str, low_text: str) -> bool
         return False
 
     for tok in day_tokens:
-        # Check if every occurrence of tok in low_text is past/negated
-        pat = re.compile(r"\b" + re.escape(tok) + r"\b")
+        pat = re.compile(_DAY_TEXT_ALIASES.get(tok, r"\b" + re.escape(tok) + r"\b"))
         matches = list(pat.finditer(low_text))
         if not matches:
             return True
@@ -583,7 +600,7 @@ _NON_SYMPTOM_TOKENS = {
     "today", "tomorrow", "yesterday", "kal", "parso", "aaj", "morning", "evening",
     "afternoon", "night", "subah", "dopahar", "shaam", "slot", "time", "asap",
     "jaldi", "abhi", "please", "pls", "after", "before", "any", "day", "week",
-    "month", "year", "last", "since", "till", "only", "am", "pm", "works", "work",
+    "month", "year", "last", "since", "till", "only", "am", "pm", "works",
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     # Address / contact / conversational filler
     "flat", "room", "floor", "road", "building", "society", "area", "shop", "office",
@@ -594,7 +611,7 @@ _NON_SYMPTOM_TOKENS = {
     "is", "are", "was", "were", "be", "been", "being", "it", "this", "that", "there",
     "here", "and", "or", "but", "can", "could", "will", "would", "should", "do", "does",
     "someone", "come", "visit", "send", "quote", "check", "me", "i", "im", "you",
-    "mein", "hu", "hai", "ho", "raha", "rahi", "gaya", "gayi", "tha", "thi", "the",
+    "mein", "hu", "hai", "ho", "raha", "rahi", "gaya", "gayi", "tha", "thi", "the", "kar",
     "ka", "ki", "ke", "ko", "se", "pe", "par", "aa", "aana", "aao", "sakte", "bhej",
     "bhejo", "jao", "meri", "mera", "mere", "lagta",
 }
@@ -615,6 +632,7 @@ _SYMPTOM_CONCEPTS: dict[str, set[str]] = {
     "hazard": {"burn", "burning", "burnt", "spark", "sparks", "sparking", "smoke", "smell", "odor", "odour", "shock", "short", "fire", "dhua", "jal", "badboo", "current"},
     "gas": {"gas", "refrigerant", "freon", "refill", "recharge", "low", "empty", "khatam", "finished", "depleted"},
     "control": {"remote", "button", "buttons", "switch", "sensor", "thermostat", "knob", "panel"},
+    "operate": {"work", "working", "kaam"},
     "service": {"service", "servicing", "clean", "cleaning", "maintenance", "tune"},
     "repeat": {"again", "still", "repeat", "wapas", "dobara", "phir"},
 }

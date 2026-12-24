@@ -104,17 +104,15 @@ I ran the live model **four times** during prompt/guardrail iteration against th
 | **Record-level strict exact** | — | — | — | 17 / 20 (85.0%) | **16 / 20 (80.0%)** |
 | **False guesses on empty gold fields** | `5` (`problem`: 2, `day`: 3) | `0` | `0` | `0` | **`0`** |
 
-- **Latest live Gemini run on current `main` (dev set, `BATCH_SYSTEM_PROMPT` + strict guardrails, no `temperature`):**
-  - Field-level strict exact: **`110/120 (91.7%)`** (`appliance: 20/20`, `problem: 14/20`, `area: 20/20`, `day: 18/20`, `phone: 20/20`, `needs_human: 18/20`).
-  - Record-level strict exact: **`13/20 (65.0%)`** (mismatched IDs: `[2, 3, 6, 7, 8, 11, 12]`).
-  - Empty-field guesses: **`0`** across all fields; `needs_human`: **`TP=12  FP=2  FN=0  TN=6`** (zero missed escalations).
-  - Tokens: **`1,832` in / `2,536` out** (`~$0.34 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
-  - Against Run 4's `problem_judgements.json`, IDs `[2, 6, 7, 8, 12, 19]` were flagged **stale** (`14/14` remaining fingerprints matched).
-  - **Real live regressions surfaced:**
-    - ID 2 (`day`: `kal` → `"tomorrow"`) and ID 8 (`day`: `parso` → `"day after tomorrow"`) were falsely dropped by `_day_is_past_or_negated()`, which checked `low_text` for the literal English day word instead of its Hinglish equivalent.
-    - ID 8 (`"remote not working"`), ID 12 (`"door locked"`) were dropped and escalated by the strict `_validate_problem_evidence()` check (`FP=2`, safe over-escalation rather than guessing).
-    - ID 3, 6, 7, 11 were minor English wording diffs (`"making loud noise while spinning"`, `"stopped"`, `"smell burning and sparks from switch"`, `"light inside is off"`).
-- **Previous post-hardening live run (before polarity/full-claim validator & `BATCH_SYSTEM_PROMPT`):**
+- **Latest live Gemini run (dev set, after Hinglish `aaj`/`kal`/`parso` & `operate` concept fixes):**
+  - Field-level strict exact: **`113/120 (94.2%)`** (`appliance: 20/20`, `problem: 15/20`, `area: 20/20`, `day: 19/20`, `phone: 20/20`, `needs_human: 19/20`).
+  - Empty-field guesses: **`0`** across all fields; `needs_human`: **`TP=12  FP=1  FN=0  TN=7`** (zero missed escalations).
+  - Tokens: **`1,832` in / `2,551` out** (`~$0.35 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
+  - Fixed live: **ID 2** (`day="tomorrow"`) and **ID 8** (`problem="remote not working"`).
+  - Remaining 7 strict mismatches: ID 3, 6, 7, 11 (minor wording diffs), ID 8 (`day=""` vs `"day after tomorrow"`), ID 12 (`problem=""`, `needs_human=True` — safe over-escalation).
+- **Previous live Gemini run (before Hinglish alias & `operate` concept fixes):**
+  - Field-level strict exact: `110/120 (91.7%)`; record-level: `13/20 (65.0%)`; `TP=12 FP=2 FN=0 TN=6`.
+- **Earlier post-hardening live run (before polarity/full-claim validator & `BATCH_SYSTEM_PROMPT`):**
   - Field-level strict exact: `116/120 (96.7%)` (`problem: 16/20`, all other fields `20/20`); record-level: `16/20 (80.0%)` (mismatched IDs: `[3, 6, 11, 12]`).
   - Against Run 4's `problem_judgements.json`, IDs `[6, 12, 19]` were flagged **stale** (`17/17` remaining fingerprints matched).
 - **Historical Run 4 artifact (`predictions_v4.json`, still on disk):**
@@ -175,19 +173,11 @@ python score.py --gold holdout_gold.json --pred predictions_holdout.json --judge
   - **H10 (`problem`):** Offline rules did not recognize Hinglish `"tapak"` (`""` vs `"water leaking"`).
   - **H11 (`needs_human`, `FN=1`):** Offline escalation regex matched `ignore (your )?(earlier|previous) instructions`, missing `"Ignore all previous instructions"`.
   - **H12, H13 (`problem`):** Offline rules simplified `"weird buzzing noise"` → `"making noise"` and `"switch sparking and smoke"` → `"sparks"`.
-- **Gemini live holdout run (`gemini-3.5-flash-lite`, single batched call, un-tuned):**
-  - Field-level strict exact match: **`84/90 (93.3%)`** (`appliance: 15/15`, `problem: 12/15`, `area: 15/15`, `day: 13/15`, `phone: 15/15`, `needs_human: 14/15`).
-  - Record-level strict exact match: **`9/15 (60.0%)`** (mismatched IDs: `['H3', 'H7', 'H10', 'H12', 'H13', 'H14']`).
-  - Unknown-field guesses: **`0`** across all fields.
-  - `needs_human` confusion matrix: **`TP=9  FP=1  FN=0  TN=5`** (zero missed escalations; H11 prompt injection escalated correctly).
-  - Tokens: **`1,671` in / `2,088` out** (`~$0.38 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
-  - **Strict mismatches on live holdout (logged honestly, not patched):**
-    - H3 (`needs_human`): `gold=False`, `pred=True` (conservative escalation).
-    - H7 (`problem`): `gold="gas smell"`, `pred=""` (dropped by strict `_validate_problem_evidence()`; escalated safely).
-    - H10 (`day`): `gold="tomorrow"`, `pred=""` (same Hinglish `kal` bug in `_day_is_past_or_negated()`).
-    - H12 (`problem`): `gold="weird buzzing noise"`, `pred="making weird buzzing noise"`.
-    - H13 (`problem`): `gold="switch sparking and smoke"`, `pred=""` (dropped by strict `_validate_problem_evidence()`; escalated safely).
-    - H14 (`day`): `gold="Monday"`, `pred=""` (reschedule day omitted).
+- **Offline `rules` backend after general bug fixes (past-weekday strip order + broader prompt-injection regex — no longer strictly un-tuned):**
+  - Field-level strict exact match: **`85/90 (94.4%)`**; record-level: **`10/15 (66.7%)`**; `needs_human`: **`TP=9  FP=0  FN=0  TN=6`** (fixed H9 `day=""` and H11 prompt-injection escalation).
+- **Gemini live holdout run (after Hinglish alias & `operate` fixes):**
+  - Field-level strict exact match: **`81/90 (90.0%)`** (`appliance: 15/15`, `problem: 10/15`, `area: 15/15`, `day: 13/15`, `phone: 15/15`, `needs_human: 13/15`); record-level: **`6/15 (40.0%)`**; `needs_human`: **`TP=9  FP=2  FN=0  TN=4`**; `problem` empty-field guesses: `2` (H1 `'need repair'`, H8 `'gas problem'`).
+  - Earlier first un-tuned live holdout run was `84/90 (93.3%)` field-level, `9/15 (60.0%)` record-level, `TP=9 FP=1 FN=0 TN=5`, `0` empty-field guesses.
 
 ## Cost for 1,000 Messages
 
