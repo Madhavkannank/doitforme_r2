@@ -1,24 +1,87 @@
 {
+    "_format": "fingerprinted-v1",
     "_run": "predictions_v4.json (gemini-3.5-flash-lite, batch=20, Run 4)",
     "_note": "Hand-judged meaning check for problem field only. Reported beside strict exact match, never replacing it. ID 3 ('making loud noise while spinning' vs 'loud noise while spinning') and ID 11 ('light inside is off' vs 'inside light not working') preserve the exact symptom, component, and context.",
-    "1": true,
-    "2": true,
-    "3": true,
-    "4": true,
-    "5": true,
-    "6": true,
-    "7": true,
-    "8": true,
-    "9": true,
-    "10": true,
-    "11": true,
-    "12": true,
-    "13": true,
-    "14": true,
-    "15": true,
-    "16": true,
-    "17": true,
-    "18": true,
-    "19": true,
-    "20": true
+    "judgements": {
+        "1": {
+            "verdict": true,
+            "fingerprint": "1452e6add62955652dc2be3f1da4e57039378145c1d8e3fee579f492ae051d6d"
+        },
+        "2": {
+            "verdict": true,
+            "fingerprint": "897ae70dfbffc38fbc2b6ebe7d49705fdb1ebacf71496e559a368d7724a3fa14"
+        },
+        "3": {
+            "verdict": true,
+            "fingerprint": "0e936fc226941cc2965672d3c437014d898c47d574dc4f4783bfe89ab226afc7"
+        },
+        "4": {
+            "verdict": true,
+            "fingerprint": "2f2881820c793733f516cd114c8fd96ac90957f0d6cfb219fddb0990d49a420a"
+        },
+        "5": {
+            "verdict": true,
+            "fingerprint": "9df47d6c5d4eccb5e7f0339e0204154b5a13b1f444bee08d06c975537d75c42b"
+        },
+        "6": {
+            "verdict": true,
+            "fingerprint": "8c42fe0bcc9831e9e025e3fd46100fa997e1b7fdffe96692d5e448373802c04f"
+        },
+        "7": {
+            "verdict": true,
+            "fingerprint": "8fdd7ce03e6372197bd387594d74807a0df24d7aabecf571b74bd082552006c2"
+        },
+        "8": {
+            "verdict": true,
+            "fingerprint": "5d650c54c3138a583feae286433cc10ebbdcc5f89cd060bc358912ebb29e3126"
+        },
+        "9": {
+            "verdict": true,
+            "fingerprint": "385ba3751ec622fbf44cf4e797e5628fd7656a1beede2d2b6327ef3c0ce2ff79"
+        },
+        "10": {
+            "verdict": true,
+            "fingerprint": "d1a6fefcddc6b025c1919bc600a1aea151885b534122585ab51e0705d6abdba4"
+        },
+        "11": {
+            "verdict": true,
+            "fingerprint": "62ebebe650f06a3743de7dd02e9d83733ca8864de80d7ae5606c671a817bd764"
+        },
+        "12": {
+            "verdict": true,
+            "fingerprint": "9889edcba39478469839eb79652f00d9be5cfe705dab9daf65beb2b1a9203a91"
+        },
+        "13": {
+            "verdict": true,
+            "fingerprint": "0d0aa0aa3b0f92715808c4fab913b0eb708da870cbd6871cf9b47f00b17d591c"
+        },
+        "14": {
+            "verdict": true,
+            "fingerprint": "9b49769a81404b66ce798deb6cbcb59ed53dea5ce4c69c6495d8832e79d71e30"
+        },
+        "15": {
+            "verdict": true,
+            "fingerprint": "0ab10120ccf84bc3d2c0dec6721c04cfbeb1fadbe8df0674220e1d2d65fbc553"
+        },
+        "16": {
+            "verdict": true,
+            "fingerprint": "3c6099e81f2b88b54ed75a895d127b6253ee6069ba9e10fcaae28f5bcb87b438"
+        },
+        "17": {
+            "verdict": true,
+            "fingerprint": "4f1b6a0a0d45a568f2806085a08715c8ead3fedd60cc8250d1fe7ac76da38353"
+        },
+        "18": {
+            "verdict": true,
+            "fingerprint": "f705f000a060a834e781d2cd339772a6c9ed10b011491412bd82c1e9572d3aff"
+        },
+        "19": {
+            "verdict": true,
+            "fingerprint": "3ac1409071da09af6f13f27cf9e5f301772ccac1f46f43a103fc672d39dca5ee"
+        },
+        "20": {
+            "verdict": true,
+            "fingerprint": "92d1efe45411bf82f2c4c6ca33486aa12073728d31a03cb2266056e81976a65b"
+        }
+    }
 }

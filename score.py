@@ -1,46 +1,167 @@
 """Honest per-field scorer for Sunrise Repairs predictions vs gold.json.
 
-Primary metric: strict exact match (lowercased, collapsed whitespace) per field.
-Optional secondary line: human-written judgements from problem_judgements.json
-(e.g., {"1": true, "2": false, ...}), reported beside the strict score.
-
-To guarantee you score the exact code path graders run, generate predictions
-with run.py first and pass --pred:
+Canonical prediction generation lives in run.py. This script only evaluates
+already-generated predictions JSON against gold.json:
 
     python run.py messages.json --out predictions.json
     python score.py --pred predictions.json
+
+Primary metric: strict exact match (lowercased, collapsed whitespace) per field.
+Optional secondary line: human-written judgements from problem_judgements.json,
+bound to the exact prediction via SHA-256 fingerprint. Stale or legacy
+(unfingerprinted) judgements are flagged and never counted as verified.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
-
-from extractor import _load_dotenv_if_present, extract_gemini_batch, extract_message
 
 FIELDS = ("appliance", "problem", "area", "day", "phone", "needs_human")
 
 
-def _norm(field: str, value: Any) -> Any:
+def _parse_bool(value: Any, context: str) -> bool:
+    """Strictly parse a JSON boolean. Rejects strings like 'false', ints, None, etc."""
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"Invalid boolean for {context}: expected true/false, "
+            f"got {value!r} ({type(value).__name__})"
+        )
+    return value
+
+
+def _id_key(val: Any, context: str) -> tuple[str, Any]:
+    if isinstance(val, bool) or not isinstance(val, (str, int)):
+        raise ValueError(
+            f"Invalid ID in {context}: expected str or int, "
+            f"got {val!r} ({type(val).__name__})"
+        )
+    return (type(val).__name__, val)
+
+
+def _validate_and_index(
+    records: Any, label: str
+) -> tuple[list[Any], dict[tuple[str, Any], dict[str, Any]]]:
+    """Validate record list structure, ID presence/types, and uniqueness."""
+    if not isinstance(records, list):
+        raise ValueError(f"{label} must be a JSON array, got {type(records).__name__}")
+
+    ordered_ids: list[Any] = []
+    index: dict[tuple[str, Any], dict[str, Any]] = {}
+    duplicates: list[Any] = []
+
+    for idx, rec in enumerate(records):
+        if not isinstance(rec, dict):
+            raise ValueError(f"{label}[{idx}] must be a JSON object, got {type(rec).__name__}")
+        if "id" not in rec or rec["id"] is None:
+            raise ValueError(f"{label}[{idx}] is missing required 'id'")
+        if "needs_human" not in rec:
+            raise ValueError(f"{label}[{idx}] (id={rec['id']!r}) is missing 'needs_human'")
+        _parse_bool(rec["needs_human"], f"{label} id={rec['id']!r} field 'needs_human'")
+
+        key = _id_key(rec["id"], f"{label}[{idx}]")
+        if key in index:
+            duplicates.append(rec["id"])
+            continue
+        index[key] = rec
+        ordered_ids.append(rec["id"])
+
+    if duplicates:
+        raise ValueError(f"{label} contains duplicate IDs: {duplicates}")
+
+    return ordered_ids, index
+
+
+def prediction_fingerprint(record: dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 fingerprint for an exact prediction record."""
+    canonical = {
+        "id": record.get("id"),
+        "appliance": record.get("appliance", ""),
+        "problem": record.get("problem", ""),
+        "area": record.get("area", ""),
+        "day": record.get("day", ""),
+        "phone": record.get("phone", ""),
+        "needs_human": _parse_bool(
+            record.get("needs_human"),
+            f"prediction id={record.get('id')!r} field 'needs_human'",
+        ),
+    }
+    payload = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def load_judgements(path: Path) -> dict[str, Any]:
+    """Load problem judgements in either fingerprinted-v1 or legacy flat format.
+
+    Returns a normalized structure:
+        {
+            "format": "fingerprinted-v1" | "legacy",
+            "entries": {
+                "<id>": {"verdict": bool, "fingerprint": str | None}
+            }
+        }
+    """
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Judgements file {path} must be a JSON object")
+
+    if raw.get("_format") == "fingerprinted-v1" or isinstance(raw.get("judgements"), dict):
+        items = raw.get("judgements")
+        if not isinstance(items, dict):
+            raise ValueError(f"Judgements file {path} has invalid 'judgements' field")
+        entries: dict[str, dict[str, Any]] = {}
+        for k, entry in items.items():
+            if not isinstance(entry, dict) or "verdict" not in entry or "fingerprint" not in entry:
+                raise ValueError(
+                    f"Judgements entry for id={k!r} must have 'verdict' and 'fingerprint'"
+                )
+            verdict = _parse_bool(entry["verdict"], f"judgements id={k!r} field 'verdict'")
+            fp = entry["fingerprint"]
+            if not isinstance(fp, str) or not fp.strip():
+                raise ValueError(f"Judgements entry for id={k!r} has invalid 'fingerprint'")
+            entries[str(k)] = {"verdict": verdict, "fingerprint": fp.strip()}
+        return {"format": "fingerprinted-v1", "entries": entries}
+
+    # Legacy flat format: {"1": true, ...} — never silently treated as verified.
+    entries = {}
+    for k, v in raw.items():
+        if k.startswith("_"):
+            continue
+        verdict = _parse_bool(v, f"legacy judgements id={k!r}")
+        entries[str(k)] = {"verdict": verdict, "fingerprint": None}
+    return {"format": "legacy", "entries": entries}
+
+
+def _norm(field: str, value: Any, context: str) -> Any:
     if field == "needs_human":
-        return bool(value)
+        return _parse_bool(value, context)
     return " ".join(str(value or "").strip().lower().split())
 
 
 def score_records(
     gold_list: list[dict[str, Any]],
     pred_list: list[dict[str, Any]],
-    problem_judgements: dict[str, bool] | None = None,
+    problem_judgements: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    gold_by_id = {g["id"]: g for g in gold_list}
-    pred_by_id = {p["id"]: p for p in pred_list}
+    gold_ids, gold_by_key = _validate_and_index(gold_list, "gold")
+    pred_ids, pred_by_key = _validate_and_index(pred_list, "predictions")
 
-    ids = [g["id"] for g in gold_list]
-    missing_ids = [i for i in ids if i not in pred_by_id]
-    if missing_ids:
-        raise ValueError(f"Predictions missing message IDs: {missing_ids}")
+    gold_key_set = set(gold_by_key.keys())
+    pred_key_set = set(pred_by_key.keys())
+
+    missing_ids = [mid for mid in gold_ids if _id_key(mid, "gold") not in pred_key_set]
+    extra_ids = [mid for mid in pred_ids if _id_key(mid, "predictions") not in gold_key_set]
+    if missing_ids or extra_ids:
+        parts = []
+        if missing_ids:
+            parts.append(f"missing IDs: {missing_ids}")
+        if extra_ids:
+            parts.append(f"unexpected extra IDs: {extra_ids}")
+        raise ValueError("Prediction ID mismatch against gold (" + "; ".join(parts) + ")")
 
     per_field_ok = {f: 0 for f in FIELDS}
     hallucinated_nonempty = {f: 0 for f in FIELDS if f != "needs_human"}
@@ -50,13 +171,14 @@ def score_records(
 
     tp = fp = fn = tn = 0
 
-    for msg_id in ids:
-        g = gold_by_id[msg_id]
-        p = pred_by_id[msg_id]
+    for msg_id in gold_ids:
+        key = _id_key(msg_id, "gold")
+        g = gold_by_key[key]
+        p = pred_by_key[key]
         row: dict[str, Any] = {"id": msg_id}
         for f in FIELDS:
-            gv = _norm(f, g.get(f))
-            pv = _norm(f, p.get(f))
+            gv = _norm(f, g.get(f), f"gold id={msg_id!r} field {f!r}")
+            pv = _norm(f, p.get(f), f"predictions id={msg_id!r} field {f!r}")
             ok = gv == pv
             row[f] = ok
             if ok:
@@ -70,8 +192,8 @@ def score_records(
                 if pv != "":
                     hallucinated_nonempty[f] += 1
 
-        gh = bool(g.get("needs_human"))
-        ph = bool(p.get("needs_human"))
+        gh = _parse_bool(g["needs_human"], f"gold id={msg_id!r} field 'needs_human'")
+        ph = _parse_bool(p["needs_human"], f"predictions id={msg_id!r} field 'needs_human'")
         if gh and ph:
             tp += 1
         elif not gh and ph:
@@ -83,24 +205,59 @@ def score_records(
 
         matrix_rows.append(row)
 
-    hand_judged_ok = None
-    hand_judged_total = None
-    if problem_judgements is not None:
-        marked = [
-            bool(problem_judgements[str(msg_id)])
-            for msg_id in ids
-            if str(msg_id) in problem_judgements
-        ]
-        if marked:
-            hand_judged_ok = sum(1 for v in marked if v)
-            hand_judged_total = len(marked)
+    # Human judgements check with fingerprint binding
+    hand_judged_ok: int | None = None
+    hand_judged_total: int | None = None
+    stale_judgement_ids: list[Any] = []
+    legacy_judgement_ids: list[Any] = []
+    missing_judgement_ids: list[Any] = []
 
-    total = len(ids)
+    if problem_judgements is not None:
+        # Accept either normalized {"format": ..., "entries": ...} or legacy flat dict.
+        if "entries" in problem_judgements and "format" in problem_judgements:
+            j_format = problem_judgements["format"]
+            entries = problem_judgements["entries"]
+        else:
+            j_format = "legacy"
+            entries = {}
+            for k, v in problem_judgements.items():
+                if k.startswith("_"):
+                    continue
+                entries[str(k)] = {
+                    "verdict": _parse_bool(v, f"legacy judgements id={k!r}"),
+                    "fingerprint": None,
+                }
+
+        verified_verdicts: list[bool] = []
+        for msg_id in gold_ids:
+            sid = str(msg_id)
+            if sid not in entries:
+                missing_judgement_ids.append(msg_id)
+                continue
+            entry = entries[sid]
+            verdict = _parse_bool(entry["verdict"], f"judgements id={sid!r} field 'verdict'")
+            expected_fp = entry.get("fingerprint")
+            if j_format == "legacy" or not expected_fp:
+                legacy_judgement_ids.append(msg_id)
+                continue
+            actual_fp = prediction_fingerprint(pred_by_key[_id_key(msg_id, "gold")])
+            if expected_fp != actual_fp:
+                stale_judgement_ids.append(msg_id)
+                continue
+            verified_verdicts.append(verdict)
+
+        hand_judged_ok = sum(1 for v in verified_verdicts if v)
+        hand_judged_total = len(verified_verdicts)
+
+    total = len(gold_ids)
     return {
         "total": total,
         "per_field_ok": per_field_ok,
         "hand_judged_ok": hand_judged_ok,
         "hand_judged_total": hand_judged_total,
+        "stale_judgement_ids": stale_judgement_ids,
+        "legacy_judgement_ids": legacy_judgement_ids,
+        "missing_judgement_ids": missing_judgement_ids,
         "hallucinated_nonempty": hallucinated_nonempty,
         "gold_empty_count": gold_empty_count,
         "confusion": {"TP": tp, "FP": fp, "FN": fn, "TN": tn},
@@ -137,13 +294,27 @@ def print_report(result: dict[str, Any], backend_label: str) -> None:
     total_cells = total * len(FIELDS)
     print("-" * 40)
     print(f"{'ALL FIELDS':<14} {total_correct:>8} {total_cells:>6} {(100.0 * total_correct / total_cells):>7.1f}%")
-    if result.get("hand_judged_ok") is not None:
+
+    if result.get("hand_judged_total") is not None:
         hj_ok = result["hand_judged_ok"]
         hj_tot = result["hand_judged_total"]
-        print(
-            f"\nproblem, hand-judged (from judgements file): "
-            f"{hj_ok}/{hj_tot} ({100.0 * hj_ok / hj_tot:.1f}%)"
-        )
+        stale = result["stale_judgement_ids"]
+        legacy = result["legacy_judgement_ids"]
+        missing = result["missing_judgement_ids"]
+        print()
+        if hj_tot > 0:
+            print(
+                f"problem, hand-judged (verified fingerprint): "
+                f"{hj_ok}/{hj_tot} ({100.0 * hj_ok / hj_tot:.1f}%)"
+            )
+        else:
+            print("problem, hand-judged (verified fingerprint): 0 verified")
+        if stale:
+            print(f"  WARNING: stale judgements require re-review for IDs: {stale}")
+        if legacy:
+            print(f"  WARNING: legacy unfingerprinted judgements (not verified) for IDs: {legacy}")
+        if missing:
+            print(f"  WARNING: missing judgements for IDs: {missing}")
     print()
 
     # 3. Unknowns / hallucination audit
@@ -174,74 +345,53 @@ def print_report(result: dict[str, Any], backend_label: str) -> None:
         print("Strict Mismatches: none")
 
 
-def _run_same_path_as_cli(
-    messages: list[dict[str, Any]],
-    mode: str,
-    model: str | None,
-    batch_size: int,
-) -> tuple[list[dict[str, Any]], str]:
-    """Run the exact same code path as run.py (batched Gemini when batch_size > 1)."""
-    import os
-
-    _load_dotenv_if_present()
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    selected_model = model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-    use_gemini = mode == "gemini" or (mode == "auto" and bool(api_key))
-
-    if use_gemini and not api_key:
-        raise RuntimeError("GEMINI_API_KEY environment variable is not set.")
-
-    preds: list[dict[str, Any]] = []
-    if use_gemini and batch_size > 1:
-        backend_label = f"gemini:{selected_model} (batch={batch_size})"
-        for start in range(0, len(messages), batch_size):
-            chunk = messages[start : start + batch_size]
-            recs, _, _ = extract_gemini_batch(chunk, api_key=api_key, model=selected_model)
-            preds.extend(recs)
-        return preds, backend_label
-
-    backend_label = "rules"
-    for msg in messages:
-        rec, _, _, backend_label = extract_message(msg, mode=mode, model=model)
-        preds.append(rec)
-    return preds, backend_label
-
-
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Score predictions strictly against gold.json.")
-    parser.add_argument("--messages", type=Path, default=Path("messages.json"))
+    parser = argparse.ArgumentParser(
+        description=(
+            "Score predictions JSON produced by run.py strictly against gold.json. "
+            "Run 'python run.py messages.json --out predictions.json' first."
+        )
+    )
     parser.add_argument("--gold", type=Path, default=Path("gold.json"))
-    parser.add_argument("--pred", type=Path, default=None, help="Predictions JSON produced by run.py.")
+    parser.add_argument(
+        "--pred",
+        type=Path,
+        required=True,
+        help="Predictions JSON produced by run.py (canonical extraction pipeline).",
+    )
     parser.add_argument(
         "--judgements",
         type=Path,
         default=Path("problem_judgements.json"),
-        help="Optional hand-marked problem judgements JSON (default: problem_judgements.json if present).",
+        help="Optional fingerprinted hand-marked problem judgements JSON.",
     )
-    parser.add_argument("--mode", choices=("auto", "rules", "gemini"), default="auto")
-    parser.add_argument("--model", default=None)
-    parser.add_argument("--batch-size", type=int, default=20)
     args = parser.parse_args(argv)
 
-    gold = json.loads(args.gold.read_text(encoding="utf-8"))
-    if args.pred is not None:
-        preds = json.loads(args.pred.read_text(encoding="utf-8"))
-        backend_label = f"file:{args.pred}"
-    else:
-        messages = json.loads(args.messages.read_text(encoding="utf-8"))
-        preds, backend_label = _run_same_path_as_cli(
-            messages, mode=args.mode, model=args.model, batch_size=args.batch_size
+    if not args.gold.exists():
+        print(f"Error: gold file not found: {args.gold}", file=sys.stderr)
+        return 1
+    if not args.pred.exists():
+        print(
+            f"Error: predictions file not found: {args.pred}. "
+            "Generate it with: python run.py messages.json --out predictions.json",
+            file=sys.stderr,
         )
+        return 1
 
-    judgements: dict[str, bool] | None = None
+    gold = json.loads(args.gold.read_text(encoding="utf-8"))
+    preds = json.loads(args.pred.read_text(encoding="utf-8"))
+
+    judgements: dict[str, Any] | None = None
     if args.judgements is not None and args.judgements.exists():
-        raw_j = json.loads(args.judgements.read_text(encoding="utf-8"))
-        if isinstance(raw_j, dict):
-            # Ignore metadata keys like "_note" or "_run"
-            judgements = {k: bool(v) for k, v in raw_j.items() if not k.startswith("_")}
+        judgements = load_judgements(args.judgements)
 
-    res = score_records(gold, preds, problem_judgements=judgements)
-    print_report(res, backend_label)
+    try:
+        res = score_records(gold, preds, problem_judgements=judgements)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print_report(res, f"file:{args.pred}")
     return 0
 
 
