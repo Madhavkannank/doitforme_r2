@@ -335,29 +335,40 @@ def _hinglish_relative_is_past_or_ambiguous(word: str, low_text: str) -> bool:
     """Hindi 'kal' (yesterday/tomorrow) and 'parso' (day before yesterday/day after tomorrow)
     are both ambiguous without context.
 
+    Bare 'ko' (meaning 'on') is NOT sufficient future intent because it is equally valid
+    in past events such as 'parso ko repair hua' or 'parso ko fridge kharab hua'.
     Return True (do NOT treat as a future visit day) when the word appears with
-    past-tense markers or without future/visit intent.
+    past-tense verbs or without an explicit future-request verb/phrase.
     """
     w = re.escape(word)
     if not re.search(rf"\b{w}\b", low_text):
         return False
 
-    has_future_visit_intent = bool(
-        re.search(
-            rf"\b{w}\s+(?:subah\s+|dopahar\s+|shaam\s+|morning\s+|evening\s+)?(?:ko\b|aa\s+sakte|aa\s+jao|aana|bhej|bhejo|visit|check|please|pls|slot|time)\b",
-            low_text,
-        )
+    # Examine each occurrence separately so a past 'parso ko repair hua' does not block
+    # a separate future 'parso bhejo' (and vice versa).
+    past_suffix = (
+        rf"^(?:\s+(?:ko|subah|dopahar|shaam|raat|morning|evening|afternoon|se))*"
+        rf"(?:\s+[a-z]+){{0,2}}"
+        rf"\s+(?:se|tha|thi|the|hua|hui|kiya|kiye|aaya|aayi|gaya|gayi|repair\s+hua|fix\s+hua|kharab\s+hua|band\s+hua)\b"
     )
-    has_past_marker = bool(
-        re.search(
-            rf"\b{w}\s+(?:se|raat\s+se|tha|thi|the|hua|hui|aaya|aayi|band\s+hua|repair\s+hua|fix\s+hua|kharab\s+hua|kharab\s+hai|se\s+)\b",
-            low_text,
-        )
-        or re.search(rf"\b(?:since|last|repaired|fixed|visited|came|stopped)\s+{w}\b", low_text)
+    future_suffix = (
+        rf"^(?:\s+(?:ko|subah|dopahar|shaam|morning|evening|afternoon|please|pls))*"
+        rf"(?:\s+(?:technician|plumber|electrician|mechanic|someone|guy|engineer|team|visit))?"
+        rf"\s+(?:aa\s+sakte|aa\s+jao|aana|aaiye|bhej|bhejo|bhejna|visit\s+chahiye|chahiye|check|slot|time|please|pls|schedule|book)\b"
     )
-    if has_past_marker and not has_future_visit_intent:
-        return True
-    return not has_future_visit_intent
+    past_prefix = rf"\b(?:since|last|repaired|fixed|visited|came|stopped|serviced)\s+(?:on\s+)?$"
+
+    for m in re.finditer(rf"\b{w}\b", low_text):
+        prefix = low_text[max(0, m.start() - 30) : m.start()]
+        suffix = low_text[m.end() : min(len(low_text), m.end() + 55)]
+        if re.search(past_prefix, prefix):
+            continue
+        if re.search(past_suffix, suffix):
+            continue
+        if re.search(future_suffix, suffix):
+            return False
+
+    return True
 
 
 def _kal_is_past_or_ambiguous(low_text: str) -> bool:
@@ -368,38 +379,81 @@ def _parso_is_past_or_ambiguous(low_text: str) -> bool:
     return _hinglish_relative_is_past_or_ambiguous("parso", low_text)
 
 
-def extract_day_rules(text: str) -> str:
-    """Extract requested visit day while ignoring past/cancelled days,
-    ambiguous Hindi 'kal'/'parso', times of day, and urgency words."""
-    low = text.lower()
-
-    # Do not extract a cancelled booking's day as a requested visit day.
-    if re.search(r"\bcancel\b", low):
-        return ""
-
-    # Look for "X or Y" weekday choices first (e.g., "thursday or friday")
+def _strip_historical_and_negated_days(low_text: str) -> str:
+    """Remove past-event, completed-visit, cancelled-source, and negated day mentions
+    so extract_day_rules() does not pick a historical date before a future request."""
     day_union = "|".join(DAY_WORDS)
-    m_or = re.search(rf"\b({day_union})\s+or\s+({day_union})\b", low)
-    if m_or:
-        return f"{m_or.group(1).capitalize()} or {m_or.group(2).capitalize()}"
+    any_day = rf"(?:today|tomorrow|day\s+after\s+tomorrow|kal|parso|aaj|{day_union})"
+    cleaned = low_text
 
-    # Remove negated phrases like "kal nahi", "not tomorrow", "since yesterday"
-    cleaned = re.sub(r"\b(?:kal|parso|aaj|tomorrow|today)\s+nahi\b", " ", low)
-    cleaned = re.sub(r"\bnot\s+(?:tomorrow|today|" + day_union + r")\b", " ", cleaned)
-    cleaned = re.sub(r"\bsince\s+(?:yesterday|kal|parso|" + day_union + r")\b", " ", cleaned)
-    cleaned = re.sub(r"\blast\s+(?:week|month|year|" + day_union + r")\b", " ", cleaned)
+    # Reschedule source day: "reschedule my Friday booking to Monday" -> keep only target day.
     cleaned = re.sub(
-        r"\b(?:repaired|fixed|visited|came|happened|stopped|broke)\s+on\s+(?:today|tomorrow|" + day_union + r")\b",
+        rf"\breschedule\s+(?:my\s+|the\s+)?{any_day}(?:\s+booking)?\s+to\b",
+        "reschedule to",
+        cleaned,
+    )
+    # Negated day mentions.
+    cleaned = re.sub(rf"\b(?:kal|parso|aaj|tomorrow|today|{day_union})\s+nahi\b", " ", cleaned)
+    cleaned = re.sub(rf"\bnot\s+(?:on\s+)?{any_day}\b", " ", cleaned)
+    # Explicit past / completed-visit references.
+    cleaned = re.sub(rf"\b(?:since|last|past|previous)\s+(?:week|month|year|{any_day})\b", " ", cleaned)
+    cleaned = re.sub(
+        rf"\b(?:technician|guy|engineer|plumber|electrician|mechanic|someone|team)\s+"
+        rf"(?:had\s+)?(?:visited|came|repaired|fixed|serviced|checked)(?:\s+on|\s+last)?\s+{any_day}\b",
         " ",
         cleaned,
     )
+    cleaned = re.sub(
+        rf"\b(?:repaired|fixed|visited|came|happened|stopped|broke|serviced|checked|installed)"
+        rf"(?:\s+on|\s+last)?\s+{any_day}\b",
+        " ",
+        cleaned,
+    )
+    # Hinglish past clauses: "parso ko repair hua", "kal se fridge kharab hai".
+    cleaned = re.sub(
+        rf"\b(?:kal|parso)(?:\s+(?:ko|subah|dopahar|shaam|raat|morning|evening))*"
+        rf"(?:\s+[a-z]+){{0,2}}\s+(?:se|tha|thi|the|hua|hui|kiya|kiye|aaya|aayi|gaya|gayi)\b",
+        " ",
+        cleaned,
+    )
+    return cleaned
 
-    # Check explicit weekdays
-    for d in DAY_WORDS:
-        if re.search(rf"\b{d}\b", cleaned):
-            return d.capitalize()
 
-    # Check relative day words (order matters: "day after tomorrow" before "tomorrow")
+def extract_day_rules(text: str) -> str:
+    """Extract requested future visit day while ignoring past/completed visits,
+    cancelled days, ambiguous Hindi 'kal'/'parso', times of day, and urgency words."""
+    low = text.lower()
+
+    # Do not extract a cancelled booking's day as a requested visit day.
+    if re.search(r"\bcancel\b", low) and not re.search(r"\breschedule\b|\binstead\b|\bmove\s+to\b", low):
+        return ""
+
+    # Look for "X or Y" weekday choices first (after stripping past/negated mentions).
+    cleaned = _strip_historical_and_negated_days(low)
+    day_union = "|".join(DAY_WORDS)
+    m_or = re.search(rf"\b({day_union})\s+or\s+({day_union})\b", cleaned)
+    if m_or:
+        return f"{m_or.group(1).capitalize()} or {m_or.group(2).capitalize()}"
+
+    # If multiple weekdays remain, prefer one inside a future-request clause; else last match.
+    future_clauses = [
+        cl
+        for cl in re.split(r"[,;.]|\b(?:but|however|ab|lekin|par|magar|now)\b", cleaned)
+        if re.search(
+            r"\b(?:please|pls|send|come|visit|reschedule|book|schedule|need|bhej|bhejo|aa\s+sakte|aa\s+jao|aana|chahiye)\b",
+            cl,
+        )
+    ]
+    for cl in reversed(future_clauses):
+        found = re.findall(rf"\b({day_union})\b", cl)
+        if found:
+            return found[-1].capitalize()
+
+    remaining_weekdays = re.findall(rf"\b({day_union})\b", cleaned)
+    if remaining_weekdays:
+        return remaining_weekdays[-1].capitalize()
+
+    # Relative day words (order matters: "day after tomorrow" before "tomorrow").
     if re.search(r"\bday\s+after\s+tomorrow\b", cleaned):
         return "day after tomorrow"
     if re.search(r"\bparso\b", cleaned) and not _parso_is_past_or_ambiguous(cleaned):
@@ -750,9 +804,48 @@ def _matched_concepts(tokens: set[str]) -> set[str]:
     return {name for name, vocab in _SYMPTOM_CONCEPTS.items() if tokens & vocab}
 
 
+def _split_clauses(low_text: str) -> list[str]:
+    """Split text into clauses on punctuation and contrast markers (English + Hinglish)."""
+    parts = re.split(r"[,;.]|\b(?:but|however|although|yet|lekin|magar|par)\b", low_text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _select_evidence_clause(low_prob: str, low_quote: str) -> str:
+    """Select the clause within low_quote most relevant to low_prob.
+
+    When a quote contains both a past fault and a current state (e.g.,
+    'AC stopped yesterday, but now it is working'), prefer the latest clause
+    that mentions the claimed symptom/component (especially clauses marked by
+    'now'/'ab'/'currently'). Falls back to the full quote for single-clause text.
+    """
+    clauses = _split_clauses(low_quote)
+    if len(clauses) <= 1:
+        return low_quote
+
+    prob_content = _content_tokens(low_prob)
+    if not prob_content:
+        return clauses[-1]
+
+    best_idx = -1
+    best_score = (-1, -1, -1)  # (token_matches, is_current_marker, position)
+    for idx, cl in enumerate(clauses):
+        cl_tokens = _content_tokens(cl)
+        cl_concepts = _matched_concepts(cl_tokens)
+        matches = sum(1 for tok in prob_content if _token_supported_by_quote(tok, cl_tokens, cl_concepts))
+        if matches == 0:
+            continue
+        is_current = 1 if re.search(r"\b(?:now|ab|currently|presently|still)\b", cl) else 0
+        score = (matches, is_current, idx)
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+
+    return clauses[best_idx] if best_idx >= 0 else low_quote
+
+
 def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tuple[bool, str]:
     """Validate that problem_quote is grounded in text AND semantically supports
-    the FULL claimed problem (polarity/negation, components, causes, and qualifiers).
+    the FULL claimed problem (clause-level polarity/negation, components, causes, qualifiers).
 
     Never accepts a prediction merely because one word overlaps.
     """
@@ -763,10 +856,14 @@ def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tupl
     if not low_quote or low_quote not in low_text:
         return False, f"dropped unverified problem (missing/invalid problem_quote): {problem!r}"
 
-    quote_raw_tokens = set(re.findall(r"[a-z]+", low_quote))
+    # Evaluate polarity and symptom coverage against the most relevant clause inside the quote
+    # so a past fault in another clause ('stopped yesterday, but now it is working') does not
+    # falsely reject a valid current-state claim ('working').
+    target_clause = _select_evidence_clause(low_prob, low_quote)
+    quote_raw_tokens = set(re.findall(r"[a-z]+", target_clause))
     prob_raw_tokens = set(re.findall(r"[a-z]+", low_prob))
 
-    quote_content = _content_tokens(low_quote)
+    quote_content = _content_tokens(target_clause)
     if not quote_content:
         return False, f"dropped unverified problem (non-symptom evidence {prob_quote!r}): {problem!r}"
 
@@ -775,24 +872,21 @@ def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tupl
     if not non_component_quote_tokens and not (quote_raw_tokens & _NEGATIVE_POLARITY_TOKENS):
         return False, f"dropped unverified problem (component-only quote {prob_quote!r}): {problem!r}"
 
-    # Gas/refrigerant consistency guard.
+    # Gas/refrigerant consistency guard (check full quote so leaks/smells are never hidden).
     gas_label, saw_gas = _classify_gas_problem(low_quote)
     if saw_gas and low_prob == "low gas" and gas_label != "low gas":
         return False, f"dropped ambiguous/conflicting gas problem: {problem!r}"
 
-    # Bidirectional polarity guard:
-    # - Positive quote ("AC is cooling", "is working") must NOT support a negative/fault claim ("not cooling").
-    # - Negative quote ("AC is not cooling", "is not working") must NOT support a positive claim ("cooling", "working").
+    # Bidirectional clause-level polarity guard.
     prob_has_negative = bool(prob_raw_tokens & _NEGATIVE_POLARITY_TOKENS)
     quote_has_negative = bool(quote_raw_tokens & _NEGATIVE_POLARITY_TOKENS)
     if prob_has_negative != quote_has_negative:
         return (
             False,
-            f"dropped unsupported problem (polarity mismatch between {prob_quote!r} and {problem!r})",
+            f"dropped unsupported problem (polarity mismatch between {target_clause!r} and {problem!r})",
         )
 
-    # Full-claim coverage: every meaningful token in `problem` must be supported by `prob_quote`
-    # (blocks adding unstated causes like "after power cut" when quote only says "stopped").
+    # Full-claim coverage: every meaningful token in `problem` must be supported by the target clause.
     prob_content = _content_tokens(low_prob)
     semantic_extras = {"not", "no", "nahi", "off", "low", "empty", "again", "while", "making", "needed"}
     prob_required = prob_content - {"making", "needed", "while", "inside"}
@@ -804,18 +898,18 @@ def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tupl
 
     # Special case: English "servicing needed" supported by "service"/"servicing" in quote.
     if low_prob == "servicing needed":
-        if re.search(r"\bservic(?:e|ing)\b", low_quote):
+        if re.search(r"\bservic(?:e|ing)\b", target_clause):
             return True, ""
         return False, f"dropped unsupported problem ({prob_quote!r} does not support {problem!r})"
 
-    # Every required token in `problem` must be backed by the quote.
+    # Every required token in `problem` must be backed by the target clause.
     missing_tokens = [
         tok for tok in sorted(prob_required) if not _token_supported_by_quote(tok, quote_all_sem, quote_concepts)
     ]
     if missing_tokens:
         return (
             False,
-            f"dropped unsupported problem (quote {prob_quote!r} lacks support for {missing_tokens})",
+            f"dropped unsupported problem (quote {target_clause!r} lacks support for {missing_tokens})",
         )
 
     return True, ""
