@@ -1,0 +1,182 @@
+[
+    {
+        "id": 1,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kothrud",
+        "day": "tomorrow",
+        "phone": "5550000001",
+        "needs_human": false
+    },
+    {
+        "id": 2,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Baner",
+        "day": "tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 3,
+        "appliance": "washing machine",
+        "problem": "loud noise while spinning",
+        "area": "Viman Nagar",
+        "day": "",
+        "phone": "5550000003",
+        "needs_human": false
+    },
+    {
+        "id": 4,
+        "appliance": "geyser",
+        "problem": "water leaking",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5550000004",
+        "needs_human": false
+    },
+    {
+        "id": 5,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 6,
+        "appliance": "fridge, washing machine",
+        "problem": "stopped after power cut",
+        "area": "Hadapsar",
+        "day": "Saturday",
+        "phone": "5550000006",
+        "needs_human": true
+    },
+    {
+        "id": 7,
+        "appliance": "geyser",
+        "problem": "burning smell and sparks from switch",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 8,
+        "appliance": "AC",
+        "problem": "remote not working",
+        "area": "Aundh",
+        "day": "day after tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 9,
+        "appliance": "washing machine",
+        "problem": "leaking again",
+        "area": "",
+        "day": "",
+        "phone": "5550000009",
+        "needs_human": true
+    },
+    {
+        "id": 10,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 11,
+        "appliance": "fridge",
+        "problem": "inside light not working",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 12,
+        "appliance": "washing machine",
+        "problem": "door locked",
+        "area": "Pimpri",
+        "day": "Monday",
+        "phone": "5550000012",
+        "needs_human": false
+    },
+    {
+        "id": 13,
+        "appliance": "",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 14,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "5550000014",
+        "needs_human": true
+    },
+    {
+        "id": 15,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Magarpatta",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 16,
+        "appliance": "fridge",
+        "problem": "low gas",
+        "area": "Camp",
+        "day": "",
+        "phone": "5550000017",
+        "needs_human": true
+    },
+    {
+        "id": 17,
+        "appliance": "AC",
+        "problem": "servicing needed",
+        "area": "Hinjewadi",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 18,
+        "appliance": "washing machine",
+        "problem": "drum not spinning",
+        "area": "Karve Nagar",
+        "day": "Thursday or Friday",
+        "phone": "5550000019",
+        "needs_human": false
+    },
+    {
+        "id": 19,
+        "appliance": "AC",
+        "problem": "",
+        "area": "Baner",
+        "day": "today",
+        "phone": "5550000020",
+        "needs_human": true
+    },
+    {
+        "id": 20,
+        "appliance": "geyser",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "5550000022",
+        "needs_human": true
+    }
+]

@@ -1,0 +1,197 @@
+"""Single-command CLI for Sunrise Repairs message-to-booking extraction.
+
+Usage:
+    python run.py messages.json
+    python run.py unseen.json --mode rules
+    python run.py messages.json --mode gemini --out predictions.json
+    python run.py messages.json --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from extractor import _empty_record, _load_dotenv_if_present, extract_gemini_batch, extract_message
+
+# Published Gemini 3.5 Flash-Lite paid-tier reference rates (USD per 1M tokens).
+# Source: llmapi.ai (checked 2026-12-24). Verify current billing rates on Google AI Studio.
+REF_INPUT_USD_PER_1M = 0.30
+REF_OUTPUT_USD_PER_1M = 2.50
+
+
+def load_messages(path: Path) -> list[dict[str, Any]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError(f"Expected a JSON array in {path}")
+    return data
+
+
+def format_table(records: list[dict[str, Any]], reasons_map: dict[Any, list[str]] | None = None) -> str:
+    cols = ["id", "appliance", "problem", "area", "day", "phone", "needs_human"]
+    rows: list[list[str]] = []
+    for r in records:
+        row = [
+            str(r.get("id", "")),
+            str(r.get("appliance", "")),
+            str(r.get("problem", "")),
+            str(r.get("area", "")),
+            str(r.get("day", "")),
+            str(r.get("phone", "")),
+            "YES" if r.get("needs_human") else "no",
+        ]
+        if reasons_map is not None:
+            row.append("; ".join(reasons_map.get(r.get("id"), [])))
+        rows.append(row)
+
+    headers = cols + (["reasons"] if reasons_map is not None else [])
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, val in enumerate(row):
+            widths[i] = max(widths[i], min(len(val), 42))
+
+    def _clip(s: str, w: int) -> str:
+        return s if len(s) <= w else s[: w - 3] + "..."
+
+    header_line = " | ".join(_clip(h, widths[i]).ljust(widths[i]) for i, h in enumerate(headers))
+    sep_line = "-+-".join("-" * w for w in widths)
+    body_lines = [
+        " | ".join(_clip(val, widths[i]).ljust(widths[i]) for i, val in enumerate(row))
+        for row in rows
+    ]
+    return "\n".join([header_line, sep_line, *body_lines])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Extract Sunrise Repairs booking records from customer messages JSON."
+    )
+    parser.add_argument("input", type=Path, help="Path to JSON file of {id, text} messages.")
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "rules", "gemini"),
+        default="auto",
+        help="Extraction backend (default: auto = Gemini if GEMINI_API_KEY is set, else rules).",
+    )
+    parser.add_argument("--model", default=None, help="Gemini model override (default: gemini-3.5-flash-lite).")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=20,
+        help="Messages per Gemini API call (default: 20; saves system-prompt tokens and avoids 429s).",
+    )
+    parser.add_argument("--out", type=Path, default=None, help="Optional path to save output JSON.")
+    parser.add_argument("--json", action="store_true", help="Print raw JSON instead of a table.")
+    parser.add_argument("--show-reasons", action="store_true", help="Include escalation/guardrail reasons column.")
+    args = parser.parse_args(argv)
+
+    if not args.input.exists():
+        print(f"Error: input file not found: {args.input}", file=sys.stderr)
+        return 1
+
+    messages = load_messages(args.input)
+    results: list[dict[str, Any]] = []
+    reasons_map: dict[Any, list[str]] = {}
+    total_in = 0
+    total_out = 0
+    backend_used = "rules"
+
+    _load_dotenv_if_present()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    selected_model = args.model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    use_gemini = args.mode == "gemini" or (args.mode == "auto" and bool(api_key))
+
+    if use_gemini and not api_key:
+        print("Error: GEMINI_API_KEY environment variable is not set.", file=sys.stderr)
+        return 1
+
+    # Ensure every message has an id (never crash on unseen files omitting "id")
+    normalized_messages = []
+    for idx, msg in enumerate(messages, start=1):
+        if isinstance(msg, dict) and "id" in msg:
+            normalized_messages.append(msg)
+        elif isinstance(msg, dict):
+            normalized_messages.append({**msg, "id": idx})
+        else:
+            normalized_messages.append({"id": idx, "text": str(msg)})
+
+    if use_gemini and args.batch_size > 1:
+        backend_used = f"gemini:{selected_model}"
+        for start in range(0, len(normalized_messages), args.batch_size):
+            chunk = normalized_messages[start : start + args.batch_size]
+            try:
+                recs, chunk_reasons, usage = extract_gemini_batch(
+                    chunk, api_key=api_key, model=selected_model
+                )
+                results.extend(recs)
+                reasons_map.update(chunk_reasons)
+                total_in += usage.get("input_tokens", 0)
+                total_out += usage.get("output_tokens", 0)
+            except Exception as batch_err:
+                print(
+                    f"Warning: batch [{start}:{start + len(chunk)}] failed ({batch_err}); "
+                    "retrying messages individually.",
+                    file=sys.stderr,
+                )
+                for msg in chunk:
+                    try:
+                        rec, notes, usage, backend_used = extract_message(
+                            msg, mode=args.mode, model=args.model
+                        )
+                        results.append(rec)
+                        reasons_map[rec["id"]] = notes
+                        total_in += usage.get("input_tokens", 0)
+                        total_out += usage.get("output_tokens", 0)
+                    except Exception as single_err:
+                        fallback = _empty_record(msg["id"])
+                        fallback["needs_human"] = True
+                        results.append(fallback)
+                        reasons_map[msg["id"]] = [f"API error fallback: {single_err}"]
+    else:
+        for msg in normalized_messages:
+            try:
+                rec, notes, usage, backend_used = extract_message(msg, mode=args.mode, model=args.model)
+                results.append(rec)
+                reasons_map[rec["id"]] = notes
+                total_in += usage.get("input_tokens", 0)
+                total_out += usage.get("output_tokens", 0)
+            except Exception as single_err:
+                fallback = _empty_record(msg["id"])
+                fallback["needs_human"] = True
+                results.append(fallback)
+                reasons_map[msg["id"]] = [f"API error fallback: {single_err}"]
+
+    if args.out is not None:
+        args.out.write_text(json.dumps(results, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if args.json:
+        print(json.dumps(results, indent=4, ensure_ascii=False))
+    else:
+        print(f"Backend: {backend_used} | Messages: {len(results)}")
+        print()
+        print(format_table(results, reasons_map if args.show_reasons else None))
+        print()
+        if total_in or total_out:
+            scale = 1000.0 / max(1, len(results))
+            est_in = total_in * scale
+            est_out = total_out * scale
+            est_cost = (est_in / 1_000_000) * REF_INPUT_USD_PER_1M + (
+                est_out / 1_000_000
+            ) * REF_OUTPUT_USD_PER_1M
+            print(
+                f"Tokens: {total_in} in / {total_out} out "
+                f"(~{est_in:.0f} in / ~{est_out:.0f} out per 1,000 msgs; "
+                f"est. ~${est_cost:.2f} / 1,000 msgs at ${REF_INPUT_USD_PER_1M}/1M in, ${REF_OUTPUT_USD_PER_1M}/1M out)"
+            )
+        else:
+            print("Cost: $0.00 / 1,000 messages (offline rule-based backend).")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
