@@ -8,7 +8,11 @@ on:
 
 jobs:
   test-and-offline-eval:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -21,11 +25,13 @@ jobs:
         run: python -m unittest -v
 
       - name: Run offline extraction and scoring on development dataset
+        shell: bash
         run: |
-          python run.py messages.json --mode rules --out /tmp/dev_rules_preds.json
-          python score.py --gold gold.json --pred /tmp/dev_rules_preds.json --judgements none
+          python run.py messages.json --mode rules --out "${{ runner.temp }}/dev_rules_preds.json"
+          python score.py --gold gold.json --pred "${{ runner.temp }}/dev_rules_preds.json" --judgements none
 
-      - name: Run offline extraction and scoring on holdout dataset
+      - name: Run offline extraction and scoring on validation dataset
+        shell: bash
         run: |
-          python run.py holdout_messages.json --mode rules --out /tmp/holdout_rules_preds.json
-          python score.py --gold holdout_gold.json --pred /tmp/holdout_rules_preds.json --judgements none
+          python run.py holdout_messages.json --mode rules --out "${{ runner.temp }}/val_rules_preds.json"
+          python score.py --gold holdout_gold.json --pred "${{ runner.temp }}/val_rules_preds.json" --judgements none

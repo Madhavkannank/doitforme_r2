@@ -1122,10 +1122,24 @@ def apply_guardrails(
     # validation and safety escalation share the exact same resolved claims.
     claims = resolve_claims(parse_evidence(text))
 
-    # 2. Problem — drop generic non-defect filler phrases and require active evidence in LLM mode
+    # 2. Problem — drop generic non-defect filler phrases (no escalation needed)
+    #    and require active evidence for real defect claims in LLM mode.
     escalate_for_evidence = False
     problem = str(raw.get("problem", "") or "").strip()
-    if problem.lower() in {"repair", "fix", "service", "servicing", "issue", "problem", "got fixed", "got fixed on its own"}:
+    if problem.lower() in {
+        "repair",
+        "need repair",
+        "needs repair",
+        "fix",
+        "service",
+        "servicing",
+        "checkup",
+        "check up",
+        "issue",
+        "problem",
+        "got fixed",
+        "got fixed on its own",
+    }:
         notes.append(f"dropped non-defect problem phrase: {problem!r}")
         problem = ""
     if problem and verify_quotes:

@@ -1,6 +1,15 @@
 # Sunrise Repairs — Message-to-Booking Extractor
 
-Small Python CLI that turns messy English and Hinglish customer messages for **Sunrise Repairs** (a fictional Pune appliance repair shop covering AC, fridge, washing machine, and geyser) into structured booking records.
+[![CI](https://github.com/Madhavkannank/doitforme_r2/actions/workflows/ci.yml/badge.svg)](https://github.com/Madhavkannank/doitforme_r2/actions/workflows/ci.yml)
+
+Small Python CLI (stdlib only — zero `pip install`) that turns messy English and Hinglish customer messages for **Sunrise Repairs** (a fictional Pune appliance repair shop covering AC, fridge, washing machine, and geyser) into structured booking records.
+
+| Check | Result | Empty-Field Guesses | Escalations (`FN` = missed) |
+| --- | --- | ---: | --- |
+| Unit tests (offline, Ubuntu + Windows CI) | **68 / 68 OK** | — | — |
+| Live Gemini — Dev set (`messages.json`) | **114 / 120 (95.0%)** field · **14 / 20 (70.0%)** record | `0` | `TP=12 FP=0 FN=0 TN=8` |
+| Live Gemini — Validation set (`holdout_messages.json`) | **84 / 90 (93.3%)** field · **9 / 15 (60.0%)** record | `0` | `TP=9 FP=1 FN=0 TN=5` |
+| Est. cost (`gemini-3.5-flash-lite`, batched) | **`~$0.34 / 1,000 msgs`** (dev) · **`$0.00`** offline | — | — |
 
 ## Labelling Conventions
 
@@ -76,9 +85,9 @@ Headline score is **strict exact match** per field and per record (`RECORD EXACT
 
 ### Automated CI
 
-A GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request using Python 3.12 with **no API key required**:
+A GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request across **`ubuntu-latest` and `windows-latest`** (Python 3.12) with **no API key required**:
 - `python -m unittest -v`
-- Offline `run.py --mode rules` → `score.py --pred` on both the development set (`messages.json` / `gold.json`) and holdout set (`holdout_messages.json` / `holdout_gold.json`).
+- Offline `run.py --mode rules` → `score.py --pred` on both the development set (`messages.json` / `gold.json`) and validation set (`holdout_messages.json` / `holdout_gold.json`).
 
 ### Run unit tests
 
@@ -105,7 +114,11 @@ Each row below is a distinct live API run against the locked `gold.json` develop
 | **Empty-field guesses** | `5` | `0` | `0` | `0` | `0` | `0` | **`0`** |
 | **`needs_human` CM** | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=0 FN=0 TN=8` | `TP=12 FP=2 FN=0 TN=6` | **`TP=12 FP=1 FN=0 TN=7`** |
 
-- **Latest Live Run (Post-Alias Fix) details:**
+- **Latest Live Run (with `evidence.py`, after `'stopped'` & filler-drop fixes):**
+  - Dev set: **`114/120 (95.0%)`** field-level (`appliance: 20/20`, `problem: 15/20`, `area: 20/20`, `day: 19/20`, `phone: 20/20`, `needs_human: 20/20`), **`14/20 (70.0%)`** record-level, **`0`** empty-field guesses, **`TP=12 FP=0 FN=0 TN=8`**, tokens `1,832 in / 2,535 out` (`~$0.34 / 1,000 msgs`).
+  - Validation set: **`84/90 (93.3%)`** field-level (`appliance: 15/15`, `problem: 12/15`, `area: 15/15`, `day: 13/15`, `phone: 15/15`, `needs_human: 14/15`), **`9/15 (60.0%)`** record-level, **`0`** empty-field guesses, **`TP=9 FP=1 FN=0 TN=5`**, tokens `1,671 in / 2,070 out` (`~$0.38 / 1,000 msgs`).
+  - Note: remaining 6 strict dev mismatches are ID 3, 6 (`'stopped'` vs `'stopped after power cut'`), 8 (`day=''` bare-`ko` trade-off), 11, 12, and 17 (`''` vs `'servicing needed'`).
+- **Previous Live Run (Post-Alias Fix, before `evidence.py`):**
   - Tokens: `1,832 in / 2,551 out` (`~$0.35 / 1,000 msgs` at `$0.30/1M` in, `$2.50/1M` out).
   - Fixed live: **ID 2** (`day="tomorrow"`) and **ID 8** (`problem="remote not working"`).
   - Remaining 7 field mismatches (6 records): ID 3, 6, 7, 11 (minor wording diffs), ID 8 (`day=""` vs `"day after tomorrow"`), ID 12 (`problem=""`, `needs_human=True` — safe over-escalation).

@@ -99,7 +99,7 @@ def _clause_temporal_status(low: str) -> str:
     has_past_marker = bool(
         re.search(
             r"\b(?:yesterday|last\s+week|last\s+month|kal\s+se|parso\s+se|"
-            r"was|were|had|visited|repaired|fixed|came|stopped|hua|hui|tha|thi)\b",
+            r"was|were|had|visited|repaired|fixed|came|hua|hui|tha|thi)\b",
             low,
         )
     )
@@ -109,7 +109,7 @@ def _clause_temporal_status(low: str) -> str:
     if has_past_marker:
         # Present-tense ongoing fault with start-time ("is not cooling since yesterday",
         # "kal se geyser garam nahi ho raha hai") remains current/active.
-        if has_ongoing_present and not re.search(r"\b(?:was|were|had|repaired|fixed|hua|hui|tha|thi|stopped)\b", low):
+        if has_ongoing_present and not re.search(r"\b(?:was|were|had|repaired|fixed|hua|hui|tha|thi)\b", low):
             return "current"
         return "historical"
     return "current"

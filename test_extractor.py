@@ -1471,6 +1471,42 @@ class TestStructuredEvidenceEngine(unittest.TestCase):
         self.assertEqual(rec_might_llm["problem"], "")
         self.assertTrue(rec_might_llm["needs_human"])
 
+    def test_stopped_without_resolution_stays_active_and_filler_does_not_escalate(self) -> None:
+        # "stopped after power cut" with NO later resolution clause stays active
+        self.assertEqual(extract_problem_rules("My fridge stopped after the power cut."), "stopped")
+        rec_stopped, _ = apply_guardrails(
+            1120,
+            "My fridge stopped after the power cut.",
+            {
+                "appliance": "fridge",
+                "appliance_quote": "fridge",
+                "problem": "stopped after power cut",
+                "problem_quote": "stopped after the power cut",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_stopped["problem"], "stopped after power cut")
+
+        # Contrast: "AC stopped yesterday, but now it is working." still resolves to no active fault
+        self.assertEqual(extract_problem_rules("AC stopped yesterday, but now it is working."), "")
+
+        # Benign filler phrase "need repair" is dropped WITHOUT triggering false over-escalation
+        rec_filler, _ = apply_guardrails(
+            1121,
+            "need ac repair asap",
+            {
+                "appliance": "AC",
+                "appliance_quote": "ac",
+                "problem": "need repair",
+                "problem_quote": "need repair",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_filler["problem"], "")
+        self.assertFalse(rec_filler["needs_human"])
+
 
 if __name__ == "__main__":
     unittest.main()
