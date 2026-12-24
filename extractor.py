@@ -331,6 +331,20 @@ def extract_area_rules(text: str) -> str:
     return ""
 
 
+def _has_non_negated_cancel(low_text: str) -> bool:
+    """Return True if the message contains an actual (non-negated) cancellation request."""
+    for m in re.finditer(r"\bcancel\b", low_text):
+        prefix = low_text[max(0, m.start() - 20) : m.start()]
+        suffix = low_text[m.end() : min(len(low_text), m.end() + 15)]
+        negated = bool(
+            re.search(r"\b(?:do\s+not|don't|dont|not\s+to|never|mat)\s+$", prefix)
+            or re.search(r"^\s+(?:nahi|nhi|mat)\b", suffix)
+        )
+        if not negated:
+            return True
+    return False
+
+
 def _is_pure_cancellation(low_text: str) -> bool:
     """Return True only when the message cancels a booking with no new/replacement visit request.
 
@@ -339,15 +353,22 @@ def _is_pure_cancellation(low_text: str) -> bool:
     - 'Cancel my Friday booking and reschedule to Monday.' -> False (allow target day)
     - 'Do not cancel; send someone Friday.' -> False (negated cancel)
     """
-    if not re.search(r"\bcancel\b", low_text):
-        return False
-    # Negated cancellation ("do not cancel", "don't cancel", "cancel nahi", "cancel mat")
-    if re.search(r"\b(?:do\s+not|don't|dont|not\s+to|mat)\s+cancel\b|\bcancel\s+(?:nahi|nhi|mat)\b", low_text):
+    if not _has_non_negated_cancel(low_text):
         return False
     # Replacement / rescheduling request overrides the old cancelled booking
     if re.search(r"\breschedule\b|\binstead\b|\bmove\b.*\bto\b|\bsend\s+(?:someone|another|a\s+technician)\b", low_text):
         return False
     return True
+
+
+_FUTURE_INTENT_RE = (
+    r"\b(?:aa\s+sakte|aa\s+jao|aana|aaiye|bhej|bhejo|bhejna|visit|chahiye|"
+    r"schedule|book|karwana\s+hai|kar\s+do|karna\s+hai|karao|send\s+(?:someone|another|a\s+technician|technician))\b"
+)
+_PAST_VERB_RE = (
+    r"\b(?:se|tha|thi|the|hua|hui|kiya|kiye|aaya|aayi|gaya|gayi|"
+    r"repaired|fixed|visited|came|stopped|happened|booked|was|were|had)\b"
+)
 
 
 def _hinglish_relative_is_past_or_ambiguous(word: str, low_text: str) -> bool:
@@ -356,8 +377,9 @@ def _hinglish_relative_is_past_or_ambiguous(word: str, low_text: str) -> bool:
 
     Bare 'ko' (meaning 'on') is NOT sufficient future intent because it is equally valid
     in past events such as 'parso ko repair hua' or 'parso ko fridge kharab hua'.
-    Return True (do NOT treat as a future visit day) when the word appears with
-    past-tense verbs or without an explicit future-request verb/phrase.
+    Return True (do NOT treat as a future visit day) when every occurrence is past-tense
+    or lacks an associated future visit request in its own clause (or an immediately
+    following verb-only imperative clause when the current clause is not past tense).
     """
     w = re.escape(word)
     if not re.search(rf"\b{w}\b", low_text):
@@ -365,25 +387,35 @@ def _hinglish_relative_is_past_or_ambiguous(word: str, low_text: str) -> bool:
 
     past_suffix = (
         rf"^(?:\s+(?:ko|subah|dopahar|shaam|raat|morning|evening|afternoon|se))*"
-        rf"(?:\s+[a-z]+){{0,2}}"
+        rf"(?:\s+[a-z]+){{0,3}}"
         rf"\s+(?:se|tha|thi|the|hua|hui|kiya|kiye|aaya|aayi|gaya|gayi|repair\s+hua|fix\s+hua|kharab\s+hua|band\s+hua)\b"
-    )
-    future_suffix = (
-        rf"^(?:\s+(?:ko|subah|dopahar|shaam|morning|evening|afternoon|please|pls))*"
-        rf"(?:\s+(?:technician|plumber|electrician|mechanic|someone|guy|engineer|team|visit|service|repair|checkup|check)){{0,2}}"
-        rf"\s+(?:aa\s+sakte|aa\s+jao|aana|aaiye|bhej|bhejo|bhejna|visit|chahiye|schedule|book|kar\s+do|karna|karao|slot|time|check)\b"
     )
     past_prefix = rf"\b(?:since|last|repaired|fixed|visited|came|stopped|serviced)\s+(?:on\s+)?$"
 
-    for m in re.finditer(rf"\b{w}\b", low_text):
-        prefix = low_text[max(0, m.start() - 30) : m.start()]
-        suffix = low_text[m.end() : min(len(low_text), m.end() + 65)]
-        if re.search(past_prefix, prefix):
-            continue
-        if re.search(past_suffix, suffix):
-            continue
-        if re.search(future_suffix, suffix):
-            return False
+    clauses = _split_clauses(low_text)
+    for idx, cl in enumerate(clauses):
+        for m in re.finditer(rf"\b{w}\b", cl):
+            prefix = cl[max(0, m.start() - 30) : m.start()]
+            suffix = cl[m.end() : min(len(cl), m.end() + 70)]
+            if re.search(past_prefix, prefix) or re.search(past_suffix, suffix):
+                continue
+            # Explicit 'kal se' / 'parso se' is always past (since yesterday / day before yesterday).
+            if re.match(r"^\s+se\b", suffix):
+                continue
+            # Direct future intent in the same clause (allows intervening problem text like
+            # 'Kal AC ka repair karwana hai.').
+            if re.search(_FUTURE_INTENT_RE, cl[m.end() :]):
+                return False
+            # Allow a non-past clause ('Parso ko fridge kharab hai') paired with an
+            # immediately following future-request clause that names no competing day.
+            if not re.search(_PAST_VERB_RE, cl) and idx + 1 < len(clauses):
+                next_cl = clauses[idx + 1]
+                day_union = "|".join(DAY_WORDS)
+                has_competing_day = bool(
+                    re.search(rf"\b(?:today|tomorrow|aaj|kal|parso|{day_union})\b", next_cl)
+                )
+                if re.search(_FUTURE_INTENT_RE, next_cl) and not has_competing_day:
+                    return False
 
     return True
 
@@ -422,6 +454,23 @@ def _strip_historical_and_negated_days(low_text: str) -> str:
     # Negated day mentions.
     cleaned = re.sub(rf"\b(?:kal|parso|aaj|tomorrow|today|{day_union})\s+nahi\b", " ", cleaned)
     cleaned = re.sub(rf"\bnot\s+(?:on\s+)?{any_day}\b", " ", cleaned)
+    # Past appointment / booking / visit references (both prefix and suffix forms).
+    cleaned = re.sub(
+        rf"\b(?:my|the|our)?\s*(?:appointment|visit|booking|previous\s+visit|last\s+visit)\s+"
+        rf"(?:was|had\s+been)\s+(?:on\s+)?{any_day}(?:\s+last\s+(?:week|month|year))?\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(
+        rf"\b(?:had\s+)?booked\s+(?:on\s+)?{any_day}\s+(?:last\s+(?:week|month|year)|before|earlier)\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(
+        rf"\b{any_day}\s+(?:last\s+(?:week|month|year)|before|earlier)\b",
+        " ",
+        cleaned,
+    )
     # Past weekday choice: "Thursday or Friday last week" -> remove whole choice.
     cleaned = re.sub(
         rf"\b{any_day}\s+or\s+{any_day}\s+(?:last\s+week|last\s+month|before|earlier)\b",
@@ -504,52 +553,25 @@ def extract_day_rules(text: str) -> str:
     return ""
 
 
-def _classify_gas_problem(low: str) -> tuple[str, bool]:
-    """Classify gas/refrigerant mentions conservatively.
-
-    Returns (problem_label, matched_gas_mention).
-    Distinguishes:
-    - gas smell / odor -> "gas smell"
-    - gas / refrigerant leak or escape -> "gas leak"
-    - explicit low / depleted / empty / refill -> "low gas"
-    - any other ambiguous gas/refrigerant mention -> "" (do not guess)
-    """
-    if not re.search(r"\b(?:gas|refrigerant)\b", low):
-        return "", False
-
-    # Gas smell / odor (safety hazard)
-    if re.search(
-        r"\bgas\s+(?:smell|odor|odour|ki\s+badboo|badboo)\b|\bsmell\s+(?:of\s+)?gas\b|\b(?:refrigerant|gas)\s+fumes?\b",
-        low,
-    ):
-        return "gas smell", True
-
-    # Suspected leak / escape (safety hazard / specialist check)
-    if re.search(
-        r"\b(?:gas|refrigerant)\s+(?:leak(?:ing|age|s|ed)?|escap(?:e|ing|ed)|his(?:s|sing))\b|\bleak(?:ing|age)?\s+(?:of\s+)?(?:gas|refrigerant)\b|\bgas\s+nikal\s+rah[ai]\b",
-        low,
-    ):
-        return "gas leak", True
-
-    # Explicitly low / depleted / empty / needs refill
-    if re.search(
-        r"\b(?:low|no|empty|finished|depleted|out\s+of)\s+(?:gas|refrigerant)\b|\b(?:gas|refrigerant)\s+(?:low|empty|finished|depleted|khatam|kam|refill|top[\s\-]?up|recharge)\b|\b(?:refill|top[\s\-]?up|recharge)\s+(?:gas|refrigerant)\b",
-        low,
-    ):
-        return "low gas", True
-
-    # Ambiguous gas/refrigerant mention -> leave blank rather than guessing
-    return "", True
-
-
 def _is_match_negated(clause: str, match: re.Match[str]) -> bool:
     """Return True if a matched defect/hazard keyword is negated within its clause."""
-    prefix = clause[max(0, match.start() - 25) : match.start()]
-    suffix = clause[match.end() : min(len(clause), match.end() + 15)]
-    return bool(
-        re.search(r"\b(?:not|no|never|without|no\s+longer|isn't|isnt|wasn't|wasnt|aren't|arent)\s+$", prefix)
-        or re.search(r"^\s+(?:nahi|nhi)\b", suffix)
+    prefix = clause[max(0, match.start() - 30) : match.start()]
+    suffix = clause[match.end() : min(len(clause), match.end() + 25)]
+    prefix_neg = bool(
+        re.search(
+            r"\b(?:not|no|never|without|no\s+longer|"
+            r"isn't|isnt|wasn't|wasnt|aren't|arent|doesn't|doesnt|didn't|didnt|"
+            r"don't|dont|won't|wont|can't|cant|cannot)"
+            r"(?:\s+\w+)?\s+$",
+            prefix,
+        )
     )
+    # Allow "not leaking anymore", "leak nahi hai", "spark nahi kar raha", "gas smell nahi aa raha"
+    suffix_neg = bool(
+        re.search(r"^\s+(?:nahi|nhi|mat)(?:\s+(?:hai|aa\s+raha|aa\s+rahi|kar\s+raha|kar\s+rahi|ho\s+raha|ho\s+rahi))?\b", suffix)
+        or re.search(r"^\s+anymore\b", suffix)
+    )
+    return prefix_neg or suffix_neg
 
 
 def _has_non_negated_match(pattern: str, text: str) -> bool:
@@ -561,24 +583,144 @@ def _has_non_negated_match(pattern: str, text: str) -> bool:
     return False
 
 
-def _current_state_clause(low: str) -> str:
-    """When a message contrasts a past state with a current state ('was X, but now Y'),
-    return the latest current-state clause for offline symptom matching."""
+def _clause_is_uncertain_gas(clause: str) -> bool:
+    """Return True for explicit doubt/uncertainty about a gas leak or condition
+    (e.g. 'I don't know whether gas is leaking', 'not sure if gas is leaking')."""
+    return bool(
+        re.search(
+            r"\b(?:don't\s+know|dont\s+know|not\s+sure|unsure|whether|maybe|might\s+be)\b",
+            clause,
+        )
+    )
+
+
+def _classify_gas_problem(low: str) -> tuple[str, bool]:
+    """Classify gas/refrigerant mentions conservatively with clause-level negation & uncertainty.
+
+    Returns (problem_label, should_escalate_or_matched).
+    Callers that need exact semantics should prefer _analyze_gas_status().
+    """
+    label, status = _analyze_gas_status(low)
+    return label, status != "none"
+
+
+def _analyze_gas_status(low: str) -> tuple[str, str]:
+    """Analyze gas/refrigerant mentions across clauses.
+
+    Returns (problem_label, status) where status is one of:
+    - "none": no active gas issue (absent or explicitly negated like 'no gas leak', 'gas smell nahi aa raha')
+    - "confirmed_hazard": active gas smell or leak/escape (safety risk escalation)
+    - "low_gas": explicit low/depleted/empty/refill (specialist escalation)
+    - "uncertain": ambiguous or uncertain gas concern (problem='', specialist escalation)
+    """
+    best_label = ""
+    best_status = "none"
+    priority = {"none": 0, "low_gas": 1, "uncertain": 2, "confirmed_hazard": 3}
+
+    smell_pat = (
+        r"\bgas\s+(?:smell|odor|odour|ki\s+badboo|badboo)\b|\bsmell\s+(?:of\s+)?gas\b|"
+        r"\b(?:refrigerant|gas)\s+fumes?\b"
+    )
+    leak_pat = (
+        r"\b(?:gas|refrigerant)\s+(?:leak(?:ing|age|s|ed)?|escap(?:e|ing|ed)|his(?:s|sing))\b|"
+        r"\bleak(?:ing|age)?\s+(?:of\s+)?(?:gas|refrigerant)\b|\bgas\s+nikal\s+rah[ai]\b"
+    )
+    low_pat = (
+        r"\b(?:low|empty|finished|depleted|out\s+of)\s+(?:gas|refrigerant)\b|"
+        r"\b(?:gas|refrigerant)\s+(?:seems?\s+low|low|empty|finished|depleted|khatam|kam|refill|top[\s\-]?up|recharge)\b|"
+        r"\b(?:refill|top[\s\-]?up|recharge)\s+(?:gas|refrigerant)\b"
+    )
+
+    for cl in _split_clauses(low):
+        if not re.search(r"\b(?:gas|refrigerant)\b", cl):
+            continue
+        # Explicit uncertainty ("I don't know whether gas is leaking") -> ambiguous concern, NOT confirmed leak.
+        if _clause_is_uncertain_gas(cl):
+            if priority["uncertain"] > priority[best_status]:
+                best_label, best_status = "", "uncertain"
+            continue
+
+        # Gas smell (negation-aware)
+        if re.search(smell_pat, cl):
+            if _has_non_negated_match(smell_pat, cl):
+                if priority["confirmed_hazard"] > priority[best_status]:
+                    best_label, best_status = "gas smell", "confirmed_hazard"
+            continue
+
+        # Gas leak / escape (negation-aware)
+        if re.search(leak_pat, cl):
+            if _has_non_negated_match(leak_pat, cl):
+                if priority["confirmed_hazard"] > priority[best_status]:
+                    best_label, best_status = "gas leak", "confirmed_hazard"
+            continue
+
+        # Explicitly low / depleted / refill
+        if re.search(low_pat, cl):
+            # "no gas" can be low gas; "no gas leak" was already caught above.
+            if priority["low_gas"] > priority[best_status]:
+                best_label, best_status = "low gas", "low_gas"
+            continue
+
+        # Check plain "no gas" (not followed by leak/smell)
+        if re.search(r"\bno\s+(?:gas|refrigerant)\b", cl):
+            if priority["low_gas"] > priority[best_status]:
+                best_label, best_status = "low gas", "low_gas"
+            continue
+
+        # Check if clause explicitly negates gas problem generically ("no gas issue")
+        if re.search(r"\bno\s+(?:gas|refrigerant)\s+(?:issue|problem)\b", cl):
+            continue
+
+        # Ambiguous gas mention -> escalate without guessing a defect label
+        if priority["uncertain"] > priority[best_status]:
+            best_label, best_status = "", "uncertain"
+
+    return best_label, best_status
+
+
+def _active_symptom_clauses(low: str) -> list[str]:
+    """Return active (non-historical, non-resolved) clauses independently so a resolved
+    fault on one appliance ('AC stopped yesterday, but now it is working.') never
+    suppresses an independent current fault ('Fridge is leaking.').
+
+    Preserves ongoing defects stated in present tense with a start time
+    (e.g. 'AC is not cooling since yesterday', 'kal se geyser garam nahi ho raha hai').
+    """
     clauses = _split_clauses(low)
     if len(clauses) <= 1:
-        return low
-    for cl in reversed(clauses):
-        if re.search(r"\b(?:now|ab|currently|presently)\b", cl):
-            return cl
-    return low
+        return clauses
+
+    active: list[str] = []
+    for cl in clauses:
+        has_past_marker = bool(
+            re.search(
+                r"\b(?:yesterday|last\s+week|last\s+month|kal\s+se|parso\s+se|"
+                r"was|were|had|visited|repaired|fixed|came|stopped)\b",
+                cl,
+            )
+        )
+        has_present_ongoing = bool(
+            re.search(
+                r"\b(?:is|are|hai|ho\s+raha|ho\s+rahi|kar\s+raha|kar\s+rahi|now|ab|currently|presently|still|again)\b",
+                cl,
+            )
+        )
+        if has_past_marker and not has_present_ongoing:
+            continue
+        # Drop clauses whose ONLY past verb is 'was'/'were'/'had' without a current marker
+        if re.search(r"\b(?:was|were|had|stopped)\b", cl) and not re.search(
+            r"\b(?:now|ab|currently|presently|still|again)\b", cl
+        ):
+            continue
+        active.append(cl)
+    return active if active else clauses
 
 
 def extract_problem_rules(text: str) -> str:
     """Extract a short English defect phrase using general domain keywords only.
 
-    Checks clause-local negation and current-state contrast clauses so negated or
-    resolved symptoms (e.g. 'AC is not leaking', 'not leaking now') are not reported.
-    Returns "" when no unambiguous current symptom keyword matches.
+    Evaluates active clauses independently so resolved past faults do not hide
+    independent current faults, and respects clause-local English/Hinglish negation.
     """
     low = text.lower()
 
@@ -592,12 +734,15 @@ def extract_problem_rules(text: str) -> str:
     if re.search(r"\bcharges?\s+for\b|\bdo\s+you\s+(?:repair|fix|service)\b", low):
         return ""
 
-    scope = _current_state_clause(low)
+    active_clauses = _active_symptom_clauses(low)
+    joined_active = " . ".join(active_clauses)
 
-    # Gas/refrigerant mentions handled explicitly so leaks/smells/ambiguity are never called "low gas".
-    gas_label, saw_gas = _classify_gas_problem(scope)
-    if saw_gas:
+    # Gas/refrigerant mentions handled with negation + uncertainty awareness.
+    gas_label, gas_status = _analyze_gas_status(joined_active)
+    if gas_status in ("confirmed_hazard", "low_gas"):
         return gas_label
+    if gas_status == "uncertain":
+        return ""
 
     # Patterns that inherently include negation (must NOT be filtered out by _is_match_negated).
     inherent_negation_rules = (
@@ -608,7 +753,7 @@ def extract_problem_rules(text: str) -> str:
         (r"\bnot\s+starting\b|\bstart\s+nahi\b|\bnot\s+turning\s+on\b", "not turning on"),
     )
     for pat, label in inherent_negation_rules:
-        if re.search(pat, scope):
+        if any(re.search(pat, cl) for cl in active_clauses):
             return label
 
     # Positive-keyword defects (must NOT be negated in their clause).
@@ -621,7 +766,7 @@ def extract_problem_rules(text: str) -> str:
         (r"\bservicing\b", "servicing needed"),
     )
     for pat, label in positive_defect_rules:
-        if _has_non_negated_match(pat, scope):
+        if any(_has_non_negated_match(pat, cl) for cl in active_clauses):
             return label
 
     return ""
@@ -632,19 +777,21 @@ def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bo
     low = text.lower()
     reasons: list[str] = []
 
-    hazard_pat = (
+    non_gas_hazard_pat = (
         r"\bburning\b|\bsparks?(?:ing)?\b|\bsmoke\b|\bshock\b|\bshort\s+circuit\b|\bfire\b|"
-        r"\bdhua\b|\bcurrent\s+lag\b|"
-        r"\bgas\s+(?:smell|odor|odour|leak(?:ing|age|s|ed)?|escap(?:e|ing|ed)|ki\s+badboo|badboo|nikal\s+rah[ai])\b|"
-        r"\bsmell\s+(?:of\s+)?gas\b"
+        r"\bdhua\b|\bcurrent\s+lag\b"
     )
-    if _has_non_negated_match(hazard_pat, low):
+    _gas_label, gas_status = _analyze_gas_status(low)
+    if _has_non_negated_match(non_gas_hazard_pat, low) or gas_status == "confirmed_hazard":
         reasons.append("safety risk")
 
     if re.search(r"\brefund\b|\bcomplaint\b|\bleaking\s+again\b|\blast\s+week\b|\bnot\s+fixed\b|\bworst\b", low):
         reasons.append("complaint or refund")
 
-    if re.search(r"\bcancel\b|\bnumber\s+change\b|\bbooking\s+same\s+rakhna\b|\breschedule\b|\bpostpone\b|\bchange\s+my\s+booking\b", low):
+    if _has_non_negated_cancel(low) or re.search(
+        r"\bnumber\s+change\b|\bbooking\s+same\s+rakhna\b|\breschedule\b|\bpostpone\b|\bchange\s+my\s+booking\b",
+        low,
+    ):
         reasons.append("cancel or change to existing booking")
 
     if re.search(
@@ -674,7 +821,7 @@ def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bo
     ):
         reasons.append("question rather than booking")
 
-    if re.search(r"\bgas\b|\brefrigerant\b", low) and "safety risk" not in reasons:
+    if gas_status in ("low_gas", "uncertain") and "safety risk" not in reasons:
         reasons.append("suspected gas/refrigerant issue")
 
     return reasons
@@ -709,10 +856,12 @@ def _day_is_past_or_negated(low_day: str, low_quote: str, low_text: str) -> bool
             suffix = low_text[m.end() : min(len(low_text), m.end() + 15)]
             is_past = bool(
                 re.search(
-                    r"\b(?:last|since|visited(?:\s+on)?|repaired(?:\s+on)?|fixed(?:\s+on)?|came(?:\s+on)?|happened(?:\s+on)?|stopped(?:\s+on)?|broke(?:\s+on)?)\s+$",
+                    r"\b(?:last|since|visited(?:\s+on)?|repaired(?:\s+on)?|fixed(?:\s+on)?|came(?:\s+on)?|"
+                    r"happened(?:\s+on)?|stopped(?:\s+on)?|broke(?:\s+on)?|was(?:\s+on)?|had\s+been(?:\s+on)?|"
+                    r"had\s+booked(?:\s+on)?|booked(?:\s+on)?)\s+$",
                     prefix,
                 )
-                or re.search(r"^\s+(?:last\s+week|last\s+month|earlier|before)\b", suffix)
+                or re.search(r"^\s+(?:last\s+week|last\s+month|last\s+year|earlier|before)\b", suffix)
                 or re.search(r"^\s+or\s+[a-z]+\s+(?:last\s+week|last\s+month|earlier|before)\b", low_text[m.end() : min(len(low_text), m.end() + 35)])
             )
             is_negated = bool(
@@ -895,10 +1044,9 @@ def _split_clauses(low_text: str) -> list[str]:
 def _select_evidence_clause(low_prob: str, low_quote: str) -> str:
     """Select the clause within low_quote most relevant to low_prob.
 
-    When a quote contains both a past fault and a current state (e.g.,
-    'AC stopped yesterday, but now it is working'), prefer the latest clause
-    that mentions the claimed symptom/component (especially clauses marked by
-    'now'/'ab'/'currently'). Falls back to the full quote for single-clause text.
+    Temporal scope (explicit current-state marker & non-past phrasing) is ranked
+    BEFORE token overlap so a historical fault ('was not cooling yesterday') never
+    overrides an explicit current state ('but now it is cooling properly').
     """
     clauses = _split_clauses(low_quote)
     if len(clauses) <= 1:
@@ -909,7 +1057,7 @@ def _select_evidence_clause(low_prob: str, low_quote: str) -> str:
         return clauses[-1]
 
     best_idx = -1
-    best_score = (-1, -1, -1)  # (token_matches, is_current_marker, position)
+    best_score = (-1, -1, -1, -1)  # (is_current_marker, is_non_past, token_matches, position)
     for idx, cl in enumerate(clauses):
         cl_tokens = _content_tokens(cl)
         cl_concepts = _matched_concepts(cl_tokens)
@@ -917,7 +1065,8 @@ def _select_evidence_clause(low_prob: str, low_quote: str) -> str:
         if matches == 0:
             continue
         is_current = 1 if re.search(r"\b(?:now|ab|currently|presently|still)\b", cl) else 0
-        score = (matches, is_current, idx)
+        is_non_past = 0 if re.search(r"\b(?:yesterday|last\s+week|last\s+month|kal\s+se|parso\s+se|was|were|had)\b", cl) else 1
+        score = (is_current, is_non_past, matches, idx)
         if score > best_score:
             best_score = score
             best_idx = idx

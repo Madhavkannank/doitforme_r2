@@ -1161,7 +1161,7 @@ class TestRound3AuditFixes(unittest.TestCase):
             ("Cancel my Friday booking and reschedule to Monday.", "Monday", True),
             ("Cancel my booking for tomorrow.", "", True),
             ("Move my Monday booking to Wednesday.", "Wednesday", False),
-            ("Do not cancel; send someone Friday.", "Friday", True),
+            ("Do not cancel; send someone Friday.", "Friday", False),
         ]
         for text, expected_day, expected_escalate in cases:
             with self.subTest(text=text):
@@ -1230,6 +1230,165 @@ class TestRound3AuditFixes(unittest.TestCase):
         )
         self.assertEqual(rec_rej["problem"], "")
         self.assertTrue(rec_rej["needs_human"])
+
+
+class TestRound4LogicAudit(unittest.TestCase):
+    def test_stale_claim_selection_rejects_historical_fault(self) -> None:
+        text = "AC was not cooling yesterday, but now it is cooling properly."
+        # Deliberately selecting historical fault MUST be rejected
+        rec_stale, _ = apply_guardrails(
+            1001,
+            text,
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not cooling",
+                "problem_quote": text,
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_stale["problem"], "")
+        self.assertTrue(rec_stale["needs_human"])
+
+        # Current positive state MUST be accepted
+        rec_curr, _ = apply_guardrails(
+            1002,
+            text,
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "cooling properly",
+                "problem_quote": text,
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_curr["problem"], "cooling properly")
+
+        # Unsupported "working" claim MUST be rejected
+        rec_unsup, _ = apply_guardrails(
+            1003,
+            text,
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "working",
+                "problem_quote": text,
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_unsup["problem"], "")
+        self.assertTrue(rec_unsup["needs_human"])
+
+    def test_gas_negation_uncertainty_and_hazards(self) -> None:
+        cases = [
+            ("No gas leak in the fridge.", "", False),
+            ("There is no gas smell.", "", False),
+            ("Gas smell nahi aa raha.", "", False),
+            ("Gas leak detected.", "gas leak", True),
+            ("I smell gas coming from my fridge.", "gas smell", True),
+            ("AC gas seems low.", "low gas", True),
+            ("I don't know whether gas is leaking.", "", True),
+        ]
+        for text, expected_prob, expected_esc in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_problem_rules(text), expected_prob)
+                rec, _, _ = extract_rules({"id": 1010, "text": text})
+                self.assertEqual(rec["problem"], expected_prob)
+                self.assertEqual(rec["needs_human"], expected_esc)
+
+    def test_independent_current_symptoms_not_dropped(self) -> None:
+        # Historical AC fault resolved + independent active fridge leak
+        rec, _, _ = extract_rules({"id": 1020, "text": "AC stopped yesterday, but now it is working. Fridge is leaking."})
+        self.assertEqual(rec["problem"], "leaking")
+        self.assertTrue(rec["needs_human"])  # multiple appliances
+
+        # Resolved fault + active safety hazard
+        rec2, _, _ = extract_rules({"id": 1021, "text": "Geyser was leaking yesterday, but now it is fine. AC switch is sparking."})
+        self.assertEqual(rec2["problem"], "sparks")
+        self.assertTrue(rec2["needs_human"])
+
+        # Negated hazard + independent positive hazard in another clause
+        rec3, _, _ = extract_rules({"id": 1022, "text": "Geyser is not sparking, but AC switch is burning."})
+        self.assertEqual(rec3["problem"], "burning smell")
+        self.assertTrue(rec3["needs_human"])
+
+    def test_expanded_english_and_hinglish_negation(self) -> None:
+        cases = [
+            ("AC doesn't leak.", "", False),
+            ("Fridge wasn't leaking.", "", False),
+            ("AC is not leaking anymore.", "", False),
+            ("Fridge is no longer leaking.", "", False),
+            ("Geyser isn't sparking.", "", False),
+            ("Fridge didn't stop working.", "", False),
+            ("AC mein leak nahi hai.", "", False),
+            ("Switch spark nahi kar raha.", "", False),
+            ("AC is not cooling.", "not cooling", False),
+            ("Geyser is not heating.", "not heating", False),
+        ]
+        for text, expected_prob, expected_esc in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_problem_rules(text), expected_prob)
+                rec, _, _ = extract_rules({"id": 1030, "text": text})
+                self.assertEqual(rec["problem"], expected_prob)
+                self.assertEqual(rec["needs_human"], expected_esc)
+
+    def test_historical_weekday_suffix_handling_both_backends(self) -> None:
+        cases = [
+            ("My appointment was Monday last week.", ""),
+            ("I had booked Tuesday last month.", ""),
+            ("Our previous visit was Friday.", ""),
+            ("The technician visited Monday. Send someone Friday.", "Friday"),
+            ("My appointment was Monday last week; please visit Wednesday.", "Wednesday"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_day_rules(text), expected)
+                if expected:
+                    self.assertTrue(_is_valid_day_value(expected, expected, text)[0])
+                else:
+                    for wd in ("Monday", "Tuesday", "Friday"):
+                        if wd.lower() in text.lower():
+                            self.assertFalse(_is_valid_day_value(wd, wd, text)[0])
+
+    def test_negated_cancellation_does_not_escalate(self) -> None:
+        cases = [
+            ("Do not cancel; send someone Friday.", "Friday", False),
+            ("Don't cancel my booking; keep Friday.", "Friday", False),
+            ("Cancel my Friday booking and reschedule to Monday.", "Monday", True),
+            ("Cancel my booking for tomorrow.", "", True),
+        ]
+        for text, expected_day, expected_esc in cases:
+            with self.subTest(text=text):
+                rec, _, _ = extract_rules({"id": 1040, "text": text})
+                self.assertEqual(rec["day"], expected_day)
+                self.assertEqual(rec["needs_human"], expected_esc)
+
+    def test_hinglish_future_intent_with_intervening_text(self) -> None:
+        cases = [
+            ("Parso ko fridge kharab hai, technician bhejo.", "day after tomorrow"),
+            ("Kal AC ka repair karwana hai.", "tomorrow"),
+            ("Parso ko fridge kharab hua.", ""),
+            ("Parso ko repair hua, ab technician bhejo Friday.", "Friday"),
+            ("Kal se fridge kharab hai, kal technician bhejo.", "tomorrow"),
+            ("Aaj geyser ka visit schedule karna hai.", "today"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_day_rules(text), expected)
+                if expected == "day after tomorrow":
+                    self.assertTrue(_is_valid_day_value(expected, "parso", text)[0])
+                elif expected == "tomorrow":
+                    self.assertTrue(_is_valid_day_value(expected, "kal", text)[0])
+                elif expected == "today":
+                    self.assertTrue(_is_valid_day_value(expected, "aaj", text)[0])
+                elif expected == "Friday":
+                    self.assertTrue(_is_valid_day_value("Friday", "Friday", text)[0])
+                    self.assertFalse(_is_valid_day_value("day after tomorrow", "parso", text)[0])
+                else:
+                    self.assertFalse(_is_valid_day_value("day after tomorrow", "parso", text)[0])
 
 
 if __name__ == "__main__":
