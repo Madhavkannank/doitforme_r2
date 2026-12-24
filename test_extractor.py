@@ -1032,47 +1032,28 @@ class TestContextualTemporalAndClausePolarity(unittest.TestCase):
         self.assertEqual(rec_past["day"], "")
 
     def test_clause_level_polarity_accepts_current_state_and_rejects_flips(self) -> None:
-        # Valid current-state positive claim despite past negative clause
-        rec_ok1, _ = apply_guardrails(
-            820,
-            "AC stopped yesterday, but now it is working.",
-            {
-                "appliance": "AC",
-                "appliance_quote": "AC",
-                "problem": "working",
-                "problem_quote": "AC stopped yesterday, but now it is working.",
-                "needs_human": False,
-            },
-            verify_quotes=True,
-        )
-        self.assertEqual(rec_ok1["problem"], "working")
-
-        rec_ok2, _ = apply_guardrails(
-            821,
-            "AC was not cooling yesterday, now it is working.",
-            {
-                "appliance": "AC",
-                "appliance_quote": "AC",
-                "problem": "working",
-                "problem_quote": "AC was not cooling yesterday, now it is working.",
-                "needs_human": False,
-            },
-            verify_quotes=True,
-        )
-        self.assertEqual(rec_ok2["problem"], "working")
-
-        # Hinglish contrast clause: "kal thanda nahi tha, ab kaam kar raha hai" -> "working"
-        rec_hi, _ = apply_guardrails(
-            822,
-            "kal thanda nahi tha, ab kaam kar raha hai",
-            {
-                "problem": "working",
-                "problem_quote": "kal thanda nahi tha, ab kaam kar raha hai",
-                "needs_human": False,
-            },
-            verify_quotes=True,
-        )
-        self.assertEqual(rec_hi["problem"], "working")
+        # Healthy operating states ('working', 'cooling properly') are evidence that a
+        # fault is absent/resolved, NEVER defect labels in `problem`.
+        for text, healthy_label in [
+            ("AC stopped yesterday, but now it is working.", "working"),
+            ("AC was not cooling yesterday, now it is working.", "working"),
+            ("kal thanda nahi tha, ab kaam kar raha hai", "working"),
+        ]:
+            with self.subTest(text=text, healthy_label=healthy_label):
+                rec, _ = apply_guardrails(
+                    820,
+                    text,
+                    {
+                        "appliance": "AC" if "AC" in text else "",
+                        "appliance_quote": "AC" if "AC" in text else "",
+                        "problem": healthy_label,
+                        "problem_quote": text,
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["problem"], "")
+                self.assertTrue(rec["needs_human"])
 
         # Flipped negative claim against current positive clause MUST still be rejected
         rec_flip, _ = apply_guardrails(
@@ -1193,27 +1174,41 @@ class TestRound3AuditFixes(unittest.TestCase):
                 self.assertEqual(rec["needs_human"], expected_escalate)
 
     def test_clause_polarity_mixed_past_and_current_state(self) -> None:
-        accepted = [
+        # Only active faults survive in `problem`; healthy operating states are rejected.
+        rec_fault, _ = apply_guardrails(
+            930,
+            "AC is not cooling.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not cooling",
+                "problem_quote": "AC is not cooling.",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_fault["problem"], "not cooling")
+
+        for text, healthy_label in [
             ("AC stopped yesterday, but now it is working.", "working"),
             ("AC was not cooling yesterday, now cooling properly.", "cooling properly"),
-            ("AC is not cooling.", "not cooling"),
             ("Fridge compressor was faulty, but it is working now.", "working"),
-        ]
-        for text, problem in accepted:
-            with self.subTest(text=text, problem=problem):
+        ]:
+            with self.subTest(text=text, healthy_label=healthy_label):
                 rec, _ = apply_guardrails(
                     930,
                     text,
                     {
                         "appliance": "AC" if "AC" in text else "fridge",
                         "appliance_quote": "AC" if "AC" in text else "fridge",
-                        "problem": problem,
+                        "problem": healthy_label,
                         "problem_quote": text,
                         "needs_human": False,
                     },
                     verify_quotes=True,
                 )
-                self.assertEqual(rec["problem"], problem)
+                self.assertEqual(rec["problem"], "")
+                self.assertTrue(rec["needs_human"])
 
         # Positive quote must still reject negative claim
         rec_rej, _ = apply_guardrails(
@@ -1251,7 +1246,8 @@ class TestRound4LogicAudit(unittest.TestCase):
         self.assertEqual(rec_stale["problem"], "")
         self.assertTrue(rec_stale["needs_human"])
 
-        # Current positive state MUST be accepted
+        # Healthy operating state ('cooling properly') is evidence of no active fault,
+        # NOT a defect label in `problem`.
         rec_curr, _ = apply_guardrails(
             1002,
             text,
@@ -1264,7 +1260,8 @@ class TestRound4LogicAudit(unittest.TestCase):
             },
             verify_quotes=True,
         )
-        self.assertEqual(rec_curr["problem"], "cooling properly")
+        self.assertEqual(rec_curr["problem"], "")
+        self.assertTrue(rec_curr["needs_human"])
 
         # Unsupported "working" claim MUST be rejected
         rec_unsup, _ = apply_guardrails(
@@ -1389,6 +1386,90 @@ class TestRound4LogicAudit(unittest.TestCase):
                     self.assertFalse(_is_valid_day_value("day after tomorrow", "parso", text)[0])
                 else:
                     self.assertFalse(_is_valid_day_value("day after tomorrow", "parso", text)[0])
+
+
+class TestStructuredEvidenceEngine(unittest.TestCase):
+    def test_required_acceptance_matrix(self) -> None:
+        # 1. AC was not cooling yesterday, but now it is cooling properly -> no active fault
+        self.assertEqual(extract_problem_rules("AC was not cooling yesterday, but now it is cooling properly."), "")
+
+        # 2. Same message, Gemini narrow stale quote "not cooling yesterday" -> rejected + escalated
+        rec_stale, _ = apply_guardrails(
+            1101,
+            "AC was not cooling yesterday, but now it is cooling properly.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not cooling",
+                "problem_quote": "not cooling yesterday",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_stale["problem"], "")
+        self.assertTrue(rec_stale["needs_human"])
+
+        # 3. AC is not cooling since yesterday -> keep active fault
+        self.assertEqual(extract_problem_rules("AC is not cooling since yesterday."), "not cooling")
+
+        # 4. Fridge is not cooling, but AC is cooling properly now -> keep fridge fault (appliance isolation)
+        rec_iso, _, _ = extract_rules({"id": 1104, "text": "Fridge is not cooling, but AC is cooling properly now."})
+        self.assertEqual(rec_iso["problem"], "not cooling")
+        self.assertTrue(rec_iso["needs_human"])  # multiple appliances
+
+        # 5. Fridge is not cooling, but AC is not leaking -> do not mix appliances or symptoms
+        rec_iso2, _, _ = extract_rules({"id": 1105, "text": "Fridge is not cooling, but AC is not leaking."})
+        self.assertEqual(rec_iso2["problem"], "not cooling")
+        self.assertTrue(rec_iso2["needs_human"])
+
+        # 6. AC was leaking yesterday, but it was repaired -> no active leak
+        self.assertEqual(extract_problem_rules("AC was leaking yesterday, but it was repaired."), "")
+
+        # 7. AC was leaking yesterday, but fridge is leaking now -> keep current fridge leak
+        rec_iso3, _, _ = extract_rules({"id": 1107, "text": "AC was leaking yesterday, but fridge is leaking now."})
+        self.assertEqual(rec_iso3["problem"], "leaking")
+        self.assertTrue(rec_iso3["needs_human"])
+
+        # 8. There is no gas issue -> no low gas, no escalation
+        rec_no_gas, _, _ = extract_rules({"id": 1108, "text": "There is no gas issue."})
+        self.assertEqual(rec_no_gas["problem"], "")
+        self.assertFalse(rec_no_gas["needs_human"])
+
+        # 9. Gas is not leaking -> no confirmed gas leak, no escalation
+        rec_no_leak, _, _ = extract_rules({"id": 1109, "text": "Gas is not leaking."})
+        self.assertEqual(rec_no_leak["problem"], "")
+        self.assertFalse(rec_no_leak["needs_human"])
+
+        # 10. I don't know whether gas is leaking -> no confirmed leak label; escalate
+        rec_unc_gas, _, _ = extract_rules({"id": 1110, "text": "I don't know whether gas is leaking."})
+        self.assertEqual(rec_unc_gas["problem"], "")
+        self.assertTrue(rec_unc_gas["needs_human"])
+
+        # 11. There was a gas leak yesterday, but it was fixed -> not an active hazard
+        rec_fixed_gas, _, _ = extract_rules({"id": 1111, "text": "There was a gas leak yesterday, but it was fixed."})
+        self.assertEqual(rec_fixed_gas["problem"], "")
+        self.assertFalse(rec_fixed_gas["needs_human"])
+
+        # 12. AC might be leaking, but I'm not sure -> uncertain claim; human review
+        rec_might, _, _ = extract_rules({"id": 1112, "text": "AC might be leaking, but I'm not sure."})
+        self.assertEqual(rec_might["problem"], "")
+        self.assertTrue(rec_might["needs_human"])
+
+        # Same uncertain leak rejected if Gemini tries to claim it as confirmed
+        rec_might_llm, _ = apply_guardrails(
+            1113,
+            "AC might be leaking, but I'm not sure.",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "leaking",
+                "problem_quote": "might be leaking",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_might_llm["problem"], "")
+        self.assertTrue(rec_might_llm["needs_human"])
 
 
 if __name__ == "__main__":

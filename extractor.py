@@ -23,6 +23,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from evidence import (
+    EvidenceClaim,
+    active_fault_claims,
+    active_gas_status,
+    active_hazard_claims,
+    is_claim_superseded_in_message,
+    is_healthy_state_label,
+    parse_evidence,
+    resolve_claims,
+    uncertain_fault_claims,
+)
+
 
 def _load_dotenv_if_present() -> None:
     """Load simple KEY=VALUE pairs from a local .env file without extra deps.
@@ -605,122 +617,28 @@ def _classify_gas_problem(low: str) -> tuple[str, bool]:
 
 
 def _analyze_gas_status(low: str) -> tuple[str, str]:
-    """Analyze gas/refrigerant mentions across clauses.
-
-    Returns (problem_label, status) where status is one of:
-    - "none": no active gas issue (absent or explicitly negated like 'no gas leak', 'gas smell nahi aa raha')
-    - "confirmed_hazard": active gas smell or leak/escape (safety risk escalation)
-    - "low_gas": explicit low/depleted/empty/refill (specialist escalation)
-    - "uncertain": ambiguous or uncertain gas concern (problem='', specialist escalation)
-    """
-    best_label = ""
-    best_status = "none"
-    priority = {"none": 0, "low_gas": 1, "uncertain": 2, "confirmed_hazard": 3}
-
-    smell_pat = (
-        r"\bgas\s+(?:smell|odor|odour|ki\s+badboo|badboo)\b|\bsmell\s+(?:of\s+)?gas\b|"
-        r"\b(?:refrigerant|gas)\s+fumes?\b"
-    )
-    leak_pat = (
-        r"\b(?:gas|refrigerant)\s+(?:leak(?:ing|age|s|ed)?|escap(?:e|ing|ed)|his(?:s|sing))\b|"
-        r"\bleak(?:ing|age)?\s+(?:of\s+)?(?:gas|refrigerant)\b|\bgas\s+nikal\s+rah[ai]\b"
-    )
-    low_pat = (
-        r"\b(?:low|empty|finished|depleted|out\s+of)\s+(?:gas|refrigerant)\b|"
-        r"\b(?:gas|refrigerant)\s+(?:seems?\s+low|low|empty|finished|depleted|khatam|kam|refill|top[\s\-]?up|recharge)\b|"
-        r"\b(?:refill|top[\s\-]?up|recharge)\s+(?:gas|refrigerant)\b"
-    )
-
-    for cl in _split_clauses(low):
-        if not re.search(r"\b(?:gas|refrigerant)\b", cl):
-            continue
-        # Explicit uncertainty ("I don't know whether gas is leaking") -> ambiguous concern, NOT confirmed leak.
-        if _clause_is_uncertain_gas(cl):
-            if priority["uncertain"] > priority[best_status]:
-                best_label, best_status = "", "uncertain"
-            continue
-
-        # Gas smell (negation-aware)
-        if re.search(smell_pat, cl):
-            if _has_non_negated_match(smell_pat, cl):
-                if priority["confirmed_hazard"] > priority[best_status]:
-                    best_label, best_status = "gas smell", "confirmed_hazard"
-            continue
-
-        # Gas leak / escape (negation-aware)
-        if re.search(leak_pat, cl):
-            if _has_non_negated_match(leak_pat, cl):
-                if priority["confirmed_hazard"] > priority[best_status]:
-                    best_label, best_status = "gas leak", "confirmed_hazard"
-            continue
-
-        # Explicitly low / depleted / refill
-        if re.search(low_pat, cl):
-            # "no gas" can be low gas; "no gas leak" was already caught above.
-            if priority["low_gas"] > priority[best_status]:
-                best_label, best_status = "low gas", "low_gas"
-            continue
-
-        # Check plain "no gas" (not followed by leak/smell)
-        if re.search(r"\bno\s+(?:gas|refrigerant)\b", cl):
-            if priority["low_gas"] > priority[best_status]:
-                best_label, best_status = "low gas", "low_gas"
-            continue
-
-        # Check if clause explicitly negates gas problem generically ("no gas issue")
-        if re.search(r"\bno\s+(?:gas|refrigerant)\s+(?:issue|problem)\b", cl):
-            continue
-
-        # Ambiguous gas mention -> escalate without guessing a defect label
-        if priority["uncertain"] > priority[best_status]:
-            best_label, best_status = "", "uncertain"
-
-    return best_label, best_status
+    """Compatibility wrapper backed by the unified evidence.py claim engine."""
+    claims = resolve_claims(parse_evidence(low))
+    status = active_gas_status(claims)
+    if status == "confirmed_hazard":
+        for c in active_fault_claims(claims):
+            if c.symptom == "gas_smell":
+                return "gas smell", status
+            if c.symptom == "gas_leak":
+                return "gas leak", status
+    if status == "low_gas":
+        return "low gas", status
+    return "", status
 
 
-def _active_symptom_clauses(low: str) -> list[str]:
-    """Return active (non-historical, non-resolved) clauses independently so a resolved
-    fault on one appliance ('AC stopped yesterday, but now it is working.') never
-    suppresses an independent current fault ('Fridge is leaking.').
+def extract_problem_rules(
+    text: str,
+    claims: list[EvidenceClaim] | None = None,
+) -> str:
+    """Extract a short English defect phrase strictly from resolved active evidence claims.
 
-    Preserves ongoing defects stated in present tense with a start time
-    (e.g. 'AC is not cooling since yesterday', 'kal se geyser garam nahi ho raha hai').
-    """
-    clauses = _split_clauses(low)
-    if len(clauses) <= 1:
-        return clauses
-
-    active: list[str] = []
-    for cl in clauses:
-        has_past_marker = bool(
-            re.search(
-                r"\b(?:yesterday|last\s+week|last\s+month|kal\s+se|parso\s+se|"
-                r"was|were|had|visited|repaired|fixed|came|stopped)\b",
-                cl,
-            )
-        )
-        has_present_ongoing = bool(
-            re.search(
-                r"\b(?:is|are|hai|ho\s+raha|ho\s+rahi|kar\s+raha|kar\s+rahi|now|ab|currently|presently|still|again)\b",
-                cl,
-            )
-        )
-        if has_past_marker and not has_present_ongoing:
-            continue
-        # Drop clauses whose ONLY past verb is 'was'/'were'/'had' without a current marker
-        if re.search(r"\b(?:was|were|had|stopped)\b", cl) and not re.search(
-            r"\b(?:now|ab|currently|presently|still|again)\b", cl
-        ):
-            continue
-        active.append(cl)
-    return active if active else clauses
-
-
-def extract_problem_rules(text: str) -> str:
-    """Extract a short English defect phrase using general domain keywords only.
-
-    Evaluates active clauses independently so resolved past faults do not hide
-    independent current faults, and respects clause-local English/Hinglish negation.
+    If all claims are historical, resolved, negated, or uncertain, returns ""
+    (never restores historical clauses as a fallback).
     """
     low = text.lower()
 
@@ -734,55 +652,50 @@ def extract_problem_rules(text: str) -> str:
     if re.search(r"\bcharges?\s+for\b|\bdo\s+you\s+(?:repair|fix|service)\b", low):
         return ""
 
-    active_clauses = _active_symptom_clauses(low)
-    joined_active = " . ".join(active_clauses)
-
-    # Gas/refrigerant mentions handled with negation + uncertainty awareness.
-    gas_label, gas_status = _analyze_gas_status(joined_active)
-    if gas_status in ("confirmed_hazard", "low_gas"):
-        return gas_label
-    if gas_status == "uncertain":
+    resolved = claims if claims is not None else resolve_claims(parse_evidence(text))
+    active = active_fault_claims(resolved)
+    if not active:
         return ""
 
-    # Patterns that inherently include negation (must NOT be filtered out by _is_match_negated).
-    inherent_negation_rules = (
-        (r"\bnot\s+cooling\b|\bthanda\s+nahi\b", "not cooling"),
-        (r"\bnot\s+heating\b|\bgaram\s+nahi\b", "not heating"),
-        (r"\bnot\s+working\b|\bkaam\s+nahi\b", "not working"),
-        (r"\bnot\s+spinning\b", "not spinning"),
-        (r"\bnot\s+starting\b|\bstart\s+nahi\b|\bnot\s+turning\s+on\b", "not turning on"),
+    # Deterministic priority order among active confirmed faults
+    priority_symptoms = (
+        "hazard_burn",
+        "hazard_spark",
+        "hazard_smoke",
+        "hazard_shock",
+        "hazard_fire",
+        "gas_smell",
+        "gas_leak",
+        "low_gas",
+        "cooling",
+        "heating",
+        "leak",
+        "noise",
+        "spin",
+        "power",
+        "service",
     )
-    for pat, label in inherent_negation_rules:
-        if any(re.search(pat, cl) for cl in active_clauses):
-            return label
+    for sym in priority_symptoms:
+        for c in active:
+            if c.symptom == sym:
+                return c.assertion
 
-    # Positive-keyword defects (must NOT be negated in their clause).
-    positive_defect_rules = (
-        (r"\bburning\b", "burning smell"),
-        (r"\bsparks?(?:ing)?\b", "sparks"),
-        (r"\bwater\s+leak(?:ing|s|age)?\b|\bpaani\s+leak(?:ing|s|age)?\b", "water leaking"),
-        (r"\bleak(?:ing|s|age)?\b", "leaking"),
-        (r"\bnoise\b|\baawaz\b|\bawaaz\b", "making noise"),
-        (r"\bservicing\b", "servicing needed"),
-    )
-    for pat, label in positive_defect_rules:
-        if any(_has_non_negated_match(pat, cl) for cl in active_clauses):
-            return label
-
-    return ""
+    return active[0].assertion
 
 
-def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bool) -> list[str]:
-    """Deterministic escalation triggers. Returns list of human-readable reasons."""
+def check_escalation_rules(
+    text: str,
+    appliances: list[str],
+    ambiguous_phone: bool,
+    claims: list[EvidenceClaim] | None = None,
+) -> list[str]:
+    """Deterministic escalation triggers consuming the SAME resolved evidence claims
+    used for problem extraction so hazard/gas semantics never disagree."""
     low = text.lower()
     reasons: list[str] = []
 
-    non_gas_hazard_pat = (
-        r"\bburning\b|\bsparks?(?:ing)?\b|\bsmoke\b|\bshock\b|\bshort\s+circuit\b|\bfire\b|"
-        r"\bdhua\b|\bcurrent\s+lag\b"
-    )
-    _gas_label, gas_status = _analyze_gas_status(low)
-    if _has_non_negated_match(non_gas_hazard_pat, low) or gas_status == "confirmed_hazard":
+    resolved = claims if claims is not None else resolve_claims(parse_evidence(text))
+    if active_hazard_claims(resolved):
         reasons.append("safety risk")
 
     if re.search(r"\brefund\b|\bcomplaint\b|\bleaking\s+again\b|\blast\s+week\b|\bnot\s+fixed\b|\bworst\b", low):
@@ -821,8 +734,11 @@ def check_escalation_rules(text: str, appliances: list[str], ambiguous_phone: bo
     ):
         reasons.append("question rather than booking")
 
+    gas_status = active_gas_status(resolved)
     if gas_status in ("low_gas", "uncertain") and "safety risk" not in reasons:
         reasons.append("suspected gas/refrigerant issue")
+    elif uncertain_fault_claims(resolved) and "safety risk" not in reasons:
+        reasons.append("uncertain symptom claim")
 
     return reasons
 
@@ -1074,11 +990,16 @@ def _select_evidence_clause(low_prob: str, low_quote: str) -> str:
     return clauses[best_idx] if best_idx >= 0 else low_quote
 
 
-def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tuple[bool, str]:
+def _validate_problem_evidence(
+    problem: str,
+    prob_quote: str,
+    text: str,
+    claims: list[EvidenceClaim] | None = None,
+    appliance: str = "",
+) -> tuple[bool, str]:
     """Validate that problem_quote is grounded in text AND semantically supports
-    the FULL claimed problem (clause-level polarity/negation, components, causes, qualifiers).
-
-    Never accepts a prediction merely because one word overlaps.
+    a currently ACTIVE fault (healthy-state labels and superseded historical claims
+    are rejected even when their quote is an exact substring).
     """
     low_text = text.lower()
     low_quote = prob_quote.strip().lower()
@@ -1086,6 +1007,24 @@ def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tupl
 
     if not low_quote or low_quote not in low_text:
         return False, f"dropped unverified problem (missing/invalid problem_quote): {problem!r}"
+
+    # Healthy operating states ('cooling properly', 'working') are evidence that a fault
+    # is absent or resolved, NEVER defect labels in `problem`.
+    if is_healthy_state_label(low_prob):
+        return False, f"dropped healthy-state label from problem: {problem!r}"
+
+    resolved = claims if claims is not None else resolve_claims(parse_evidence(text))
+
+    # Reject narrow stale quotes when the full message shows that fault was resolved/superseded
+    # for the same appliance (e.g. quote='not cooling yesterday' on 'was not cooling yesterday, now cooling properly').
+    if is_claim_superseded_in_message(resolved, prob_quote, appliance):
+        return False, f"dropped stale/superseded fault claim (quote {prob_quote!r}): {problem!r}"
+
+    # Reject confirmed defect labels when the matching quote evidence is uncertain ('might be leaking').
+    for c in uncertain_fault_claims(resolved):
+        ev_low = c.evidence.lower()
+        if low_quote in ev_low or ev_low in low_quote:
+            return False, f"dropped uncertain claim as confirmed problem ({prob_quote!r}): {problem!r}"
 
     # Evaluate polarity and symptom coverage against the most relevant clause inside the quote
     # so a past fault in another clause ('stopped yesterday, but now it is working') does not
@@ -1179,7 +1118,11 @@ def apply_guardrails(
                 kept_apps.append(canonical)
     rec["appliance"] = ", ".join(kept_apps)
 
-    # 2. Problem — drop generic non-defect filler phrases and require evidence in LLM mode
+    # Parse and resolve structured evidence ONCE for the entire message so problem
+    # validation and safety escalation share the exact same resolved claims.
+    claims = resolve_claims(parse_evidence(text))
+
+    # 2. Problem — drop generic non-defect filler phrases and require active evidence in LLM mode
     escalate_for_evidence = False
     problem = str(raw.get("problem", "") or "").strip()
     if problem.lower() in {"repair", "fix", "service", "servicing", "issue", "problem", "got fixed", "got fixed on its own"}:
@@ -1187,7 +1130,10 @@ def apply_guardrails(
         problem = ""
     if problem and verify_quotes:
         prob_quote = str(raw.get("problem_quote", "") or "").strip()
-        ok_prob, prob_note = _validate_problem_evidence(problem, prob_quote, text)
+        target_app = kept_apps[0] if len(kept_apps) == 1 else ""
+        ok_prob, prob_note = _validate_problem_evidence(
+            problem, prob_quote, text, claims=claims, appliance=target_app
+        )
         if not ok_prob:
             notes.append(prob_note)
             problem = ""
@@ -1246,11 +1192,10 @@ def apply_guardrails(
     else:
         rec["phone"] = ""
 
-    # 6. Escalation floor — derive independently from original message so incomplete LLM output
-    #    cannot suppress multiple-appliance or safety escalations.
+    # 6. Escalation floor — derive independently from original message AND the same resolved claims
     rule_apps = extract_appliances(text)
     all_apps = list(dict.fromkeys([*rule_apps, *kept_apps]))
-    esc_reasons = check_escalation_rules(text, all_apps, ambiguous_phone)
+    esc_reasons = check_escalation_rules(text, all_apps, ambiguous_phone, claims=claims)
     if "needs_human" not in raw:
         model_escalate = True
         notes.append("missing needs_human from model; escalated safely")
@@ -1281,9 +1226,10 @@ def extract_rules(msg: dict[str, Any]) -> tuple[dict[str, Any], list[str], dict[
     msg_id = msg.get("id")
     text = str(msg.get("text", "") or "")
     appliances = extract_appliances(text)
+    claims = resolve_claims(parse_evidence(text))
     raw = {
         "appliance": ", ".join(appliances),
-        "problem": extract_problem_rules(text),
+        "problem": extract_problem_rules(text, claims=claims),
         "area": extract_area_rules(text),
         "day": extract_day_rules(text),
         "phone": "",  # Filled deterministically by apply_guardrails
