@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-offline-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit test suite (no API key required)
+        run: python -m unittest -v
+
+      - name: Run offline extraction and scoring on development dataset
+        run: |
+          python run.py messages.json --mode rules --out /tmp/dev_rules_preds.json
+          python score.py --gold gold.json --pred /tmp/dev_rules_preds.json --judgements none
+
+      - name: Run offline extraction and scoring on holdout dataset
+        run: |
+          python run.py holdout_messages.json --mode rules --out /tmp/holdout_rules_preds.json
+          python score.py --gold holdout_gold.json --pred /tmp/holdout_rules_preds.json --judgements none
