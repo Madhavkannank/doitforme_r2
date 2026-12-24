@@ -486,6 +486,134 @@ _APPLIANCE_TEXT_PATTERNS = {
     "geyser": r"\bgeyser\b|\bwater\s+heater\b",
 }
 
+# Non-symptom tokens stripped before checking whether problem_quote actually contains evidence.
+_NON_SYMPTOM_TOKENS = {
+    # Appliances
+    "ac", "air", "conditioner", "fridge", "refrigerator", "washing", "machine", "wm",
+    "geyser", "water", "heater", "unit", "units", "appliance",
+    # Scheduling, dates, times, urgency
+    "today", "tomorrow", "yesterday", "kal", "parso", "aaj", "morning", "evening",
+    "afternoon", "night", "subah", "dopahar", "shaam", "slot", "time", "asap",
+    "jaldi", "abhi", "please", "pls", "after", "before", "any", "day", "week",
+    "month", "year", "last", "since", "till", "only", "am", "pm", "works", "work",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    # Address / contact / conversational filler
+    "flat", "room", "floor", "road", "building", "society", "area", "shop", "office",
+    "home", "house", "wife", "admin", "team", "number", "phone", "call", "contact",
+    "free", "repair", "charges", "charge", "cost", "price", "refund", "cancel",
+    "hi", "hello", "bhaiya", "sir", "maam", "my", "our", "your", "her", "hers", "his",
+    "the", "a", "an", "in", "at", "on", "to", "of", "for", "from", "with", "by",
+    "is", "are", "was", "were", "be", "been", "being", "it", "this", "that", "there",
+    "here", "and", "or", "but", "can", "could", "will", "would", "should", "do", "does",
+    "someone", "come", "visit", "send", "quote", "check", "me", "i", "im", "you",
+    "mein", "hu", "hai", "ho", "raha", "rahi", "gaya", "gayi", "tha", "thi", "the",
+    "ka", "ki", "ke", "ko", "se", "pe", "par", "aa", "aana", "aao", "sakte", "bhej",
+    "bhejo", "jao", "meri", "mera", "mere", "lagta",
+}
+
+# Small, maintainable cross-lingual (English + Hinglish) symptom concept families.
+_SYMPTOM_CONCEPTS: dict[str, set[str]] = {
+    "cool": {"cool", "cooling", "cold", "chill", "chilling", "thanda", "ice"},
+    "heat": {"heat", "heating", "hot", "warm", "garam"},
+    "leak": {"leak", "leaking", "leaks", "leaked", "leakage", "drip", "dripping", "seep", "tapak", "paani"},
+    "noise": {"noise", "noisy", "loud", "sound", "rattle", "rattling", "buzz", "buzzing", "humming", "vibrate", "vibrating", "aawaz", "awaaz"},
+    "power": {"stop", "stopped", "dead", "off", "power", "trip", "tripping", "start", "starting", "turn", "band"},
+    "fault": {"not", "no", "nahi", "nhi", "fail", "failed", "failure", "broken", "damage", "damaged", "kharab", "stuck", "jam", "jammed", "lock", "locked", "fault", "error"},
+    "light": {"light", "bulb", "lamp", "led", "display", "screen", "blink", "blinking"},
+    "spin": {"spin", "spinning", "drum", "drain", "draining", "wash", "washing", "ghoom", "rinse"},
+    "hazard": {"burn", "burning", "burnt", "spark", "sparks", "sparking", "smoke", "smell", "odor", "odour", "shock", "short", "fire", "dhua", "jal", "badboo", "current"},
+    "gas": {"gas", "refrigerant", "freon", "refill", "recharge", "low", "empty", "khatam", "finished", "depleted"},
+    "control": {"remote", "button", "buttons", "switch", "sensor", "thermostat", "knob", "panel"},
+    "service": {"service", "servicing", "clean", "cleaning", "maintenance", "tune"},
+    "repeat": {"again", "still", "repeat", "wapas", "dobara", "phir"},
+}
+
+_LOCALITY_TOKENS = {
+    tok
+    for loc in PUNE_LOCALITIES
+    for tok in re.findall(r"[a-z]+", loc.lower())
+}
+
+
+def _content_tokens(text: str) -> set[str]:
+    """Extract lowercase alpha tokens excluding phone digits, localities, appliances,
+    scheduling words, and conversational filler."""
+    # Remove phone numbers first so digits never act as evidence.
+    cleaned = re.sub(r"\+?91[\s\-]?\d[\d\s\-]{8,}", " ", text.lower())
+    tokens = re.findall(r"[a-z]+", cleaned)
+    return {
+        t
+        for t in tokens
+        if len(t) >= 2 and t not in _NON_SYMPTOM_TOKENS and t not in _LOCALITY_TOKENS
+    }
+
+
+def _matched_concepts(tokens: set[str]) -> set[str]:
+    return {name for name, vocab in _SYMPTOM_CONCEPTS.items() if tokens & vocab}
+
+
+def _validate_problem_evidence(problem: str, prob_quote: str, text: str) -> tuple[bool, str]:
+    """Validate that problem_quote is grounded in text AND semantically supports problem.
+
+    Conservative strategy:
+    1. Quote must be non-empty and appear verbatim (case-insensitive) in text.
+    2. Quote must contain at least one non-trivial symptom token after stripping
+       locations, appliance names, dates/scheduling words, phone digits, and filler.
+    3. Gas consistency: never accept 'low gas' when quote indicates leak/smell/ambiguity.
+    4. Quote must either share a meaningful content token with `problem` OR share a
+       symptom concept family (supports English <-> Hinglish translation).
+    """
+    low_text = text.lower()
+    low_quote = prob_quote.strip().lower()
+    low_prob = problem.strip().lower()
+
+    if not low_quote or low_quote not in low_text:
+        return False, f"dropped unverified problem (missing/invalid problem_quote): {problem!r}"
+
+    quote_raw_tokens = set(re.findall(r"[a-z]+", low_quote))
+    prob_raw_tokens = set(re.findall(r"[a-z]+", low_prob))
+
+    # Strip non-symptom tokens (locations, appliances, dates, scheduling, filler).
+    quote_content = _content_tokens(low_quote)
+    # Allow explicit 'water' only when paired with a leak/drain/etc. symptom token, not alone.
+    if not quote_content:
+        return False, f"dropped unverified problem (non-symptom evidence {prob_quote!r}): {problem!r}"
+
+    # Gas/refrigerant consistency guard.
+    gas_label, saw_gas = _classify_gas_problem(low_quote)
+    if saw_gas and low_prob == "low gas" and gas_label != "low gas":
+        return False, f"dropped ambiguous/conflicting gas problem: {problem!r}"
+
+    # Accept if problem and quote share a meaningful content token (preserves novel English symptoms).
+    prob_content = _content_tokens(low_prob)
+    # Include negation/off/low tokens when comparing problem semantics directly.
+    semantic_extras = {"not", "no", "nahi", "off", "low", "empty", "again"}
+    quote_sem = quote_content | (quote_raw_tokens & semantic_extras)
+    prob_sem = prob_content | (prob_raw_tokens & semantic_extras)
+
+    # Check shared direct content tokens (excluding generic 'not'/'no'/'off' alone).
+    shared_direct = prob_content & quote_content
+    if shared_direct:
+        return True, ""
+
+    # Check cross-lingual symptom concept families (English <-> Hinglish).
+    prob_concepts = _matched_concepts(prob_sem)
+    quote_concepts = _matched_concepts(quote_sem)
+    shared_concepts = prob_concepts & quote_concepts
+
+    # Ignore 'fault' alone as sufficient support (too broad — e.g. 'nahi' alone should not justify 'compressor failure').
+    strong_shared = shared_concepts - {"fault", "repeat"}
+    if strong_shared:
+        # If the extracted problem claims a gas/leak/hazard/cooling/etc. concept,
+        # require every non-generic concept family in problem to be supported?
+        # Keep conservative: at least one strong family matches AND no conflicting strong family
+        # for unrelated claims like "compressor failure" vs "water leaking".
+        unmatched_specific = (prob_concepts - {"fault", "repeat", "service"}) - quote_concepts
+        if not unmatched_specific:
+            return True, ""
+
+    return False, f"dropped unsupported problem ({prob_quote!r} does not support {problem!r})"
+
 
 def apply_guardrails(
     msg_id: Any,
@@ -525,17 +653,11 @@ def apply_guardrails(
         problem = ""
     if problem and verify_quotes:
         prob_quote = str(raw.get("problem_quote", "") or "").strip()
-        if not prob_quote or prob_quote.lower() not in low_text:
-            notes.append(f"dropped unverified problem (missing/invalid problem_quote): {problem!r}")
+        ok_prob, prob_note = _validate_problem_evidence(problem, prob_quote, text)
+        if not ok_prob:
+            notes.append(prob_note)
             problem = ""
             escalate_for_evidence = True
-        else:
-            # Guard against a model claiming "low gas" when the message has a gas leak/smell or ambiguity.
-            gas_label, saw_gas = _classify_gas_problem(prob_quote.lower())
-            if saw_gas and problem.lower() == "low gas" and gas_label != "low gas":
-                notes.append(f"dropped ambiguous/conflicting gas problem: {problem!r}")
-                problem = ""
-                escalate_for_evidence = True
     rec["problem"] = problem
 
     # 3. Area (+ exact quote check for LLM mode)
@@ -643,8 +765,8 @@ def extract_gemini(
                 ],
             }
         ],
+        # Gemini 3.5 Flash-Lite ignores custom temperature/top_P/top_K values per official docs.
         "generationConfig": {
-            "temperature": 0.0,
             "responseMimeType": "application/json",
         },
     }
@@ -726,8 +848,8 @@ def extract_gemini_batch(
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": batch_prompt}]}],
+        # Gemini 3.5 Flash-Lite ignores custom temperature/top_P/top_K values per official docs.
         "generationConfig": {
-            "temperature": 0.0,
             "responseMimeType": "application/json",
         },
     }
