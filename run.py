@@ -18,8 +18,9 @@ from typing import Any
 
 from extractor import _empty_record, _load_dotenv_if_present, extract_gemini_batch, extract_message
 
-# Published Gemini 3.5 Flash-Lite paid-tier reference rates (USD per 1M tokens).
-# Source: llmapi.ai (checked 2026-12-24). Verify current billing rates on Google AI Studio.
+# Published Gemini 3.5 Flash-Lite paid-tier standard rates (USD per 1M tokens).
+# Source: https://ai.google.dev/gemini-api/docs/pricing (checked 2026-12-24).
+# Output price includes thinking tokens. Verify current billing rates before production use.
 REF_INPUT_USD_PER_1M = 0.30
 REF_OUTPUT_USD_PER_1M = 2.50
 
