@@ -147,7 +147,8 @@ python run.py messages.json --mode rules --out predictions_rules.json
 python score.py --gold gold.json --pred predictions_rules.json --judgements none
 ```
 
-- **Development set (`messages.json` / `gold.json`):** `112/120 (93.3%)` field-level (`problem: 12/20`, all other fields `20/20`), **`12/20 (60.0%)` record-level** (mismatched IDs: `[3, 6, 7, 8, 9, 11, 12, 18]`), `0` false guesses on empty gold fields, `TP=12 FP=0 FN=0 TN=8`.
+- **Development set (`messages.json` / `gold.json`):** `111/120 (92.5%)` field-level (`problem: 12/20`, `day: 19/20`, all other fields `20/20`), **`12/20 (60.0%)` record-level** (mismatched IDs: `[3, 6, 7, 8, 9, 11, 12, 18]`), `0` false guesses on empty gold fields, `TP=12 FP=0 FN=0 TN=8`.
+  - *Trade-off note:* ID 8 (`"parso dopahar ko"`) intentionally dropped from `"day after tomorrow"` to `""` after removing bare `ko` as a future-intent signal so past phrases like `"parso ko repair hua"` are never misclassified as future bookings.
 
 ### 3. Regression / Validation Set (`holdout_messages.json` / `holdout_gold.json`)
 
