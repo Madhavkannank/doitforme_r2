@@ -794,5 +794,169 @@ class TestSchemaValidationBatchPromptAndInputs(unittest.TestCase):
         self.assertEqual([m["id"] for m in out], [2, 1])
 
 
+class TestCorrectnessHardeningRound2(unittest.TestCase):
+    def test_bidirectional_polarity_validation(self) -> None:
+        cases = [
+            # Negative quote -> positive claim (rejected)
+            ("AC is not cooling", "cooling", "is not cooling"),
+            ("Fridge is not working", "working", "is not working"),
+            # Positive quote -> negative claim (rejected)
+            ("AC is cooling", "not cooling", "is cooling"),
+            ("Fridge is working", "not working", "is working"),
+        ]
+        for text, problem, quote in cases:
+            with self.subTest(text=text, problem=problem):
+                rec, _ = apply_guardrails(
+                    701,
+                    text,
+                    {
+                        "appliance": "AC" if "AC" in text else "fridge",
+                        "appliance_quote": "AC" if "AC" in text else "fridge",
+                        "problem": problem,
+                        "problem_quote": quote,
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["problem"], "")
+                self.assertTrue(rec["needs_human"])
+
+    def test_parso_past_ambiguous_and_future_semantics(self) -> None:
+        # Offline + LLM must agree on parso
+        for text, expected in [
+            ("parso se fridge kharab hai", ""),
+            ("parso repair hua, ab phir se problem", ""),
+            ("AC kharab hai, parso", ""),
+            ("parso dopahar ko bhejo", "day after tomorrow"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(extract_rules({"id": 710, "text": text})[0]["day"], expected)
+                rec_llm, _ = apply_guardrails(
+                    711,
+                    text,
+                    {
+                        "appliance": "fridge" if "fridge" in text else "",
+                        "appliance_quote": "fridge" if "fridge" in text else "",
+                        "day": "day after tomorrow",
+                        "day_quote": "parso",
+                        "needs_human": False,
+                    },
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_llm["day"], expected)
+
+    def test_appliance_escalation_independent_of_incomplete_llm_output(self) -> None:
+        text = "Fridge and AC both need repair."
+        # Model omits AC and returns needs_human=False -> MUST still escalate!
+        rec, notes = apply_guardrails(
+            720,
+            text,
+            {
+                "appliance": "fridge",
+                "appliance_quote": "Fridge",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec["appliance"], "fridge")
+        self.assertTrue(rec["needs_human"])
+        self.assertIn("multiple appliances", notes)
+
+        # Model returns both appliances, but quote only names "Fridge" -> drops "AC", still escalates!
+        rec2, notes2 = apply_guardrails(
+            721,
+            text,
+            {
+                "appliance": "AC, fridge",
+                "appliance_quote": "Fridge",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec2["appliance"], "fridge")
+        self.assertTrue(rec2["needs_human"])
+        self.assertIn("multiple appliances", notes2)
+
+        # Reordered valid quote containing both passes both and still escalates
+        rec3, _ = apply_guardrails(
+            722,
+            text,
+            {
+                "appliance": "AC, fridge",
+                "appliance_quote": "Fridge and AC",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec3["appliance"], "AC, fridge")
+        self.assertTrue(rec3["needs_human"])
+
+    def test_exact_value_quote_binding_for_day_and_area(self) -> None:
+        # day="Friday" with day_quote="Monday" MUST be rejected
+        rec_day, _ = apply_guardrails(
+            730,
+            "The technician visited last Monday. Please send someone Friday.",
+            {
+                "appliance": "",
+                "appliance_quote": "",
+                "day": "Friday",
+                "day_quote": "Monday",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_day["day"], "")
+
+        # area="Wakad" with area_quote="Baner" MUST be rejected
+        rec_area, _ = apply_guardrails(
+            731,
+            "used to live in Baner, now in Wakad. AC not cooling",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "area": "Wakad",
+                "area_quote": "Baner",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_area["area"], "")
+
+    def test_locality_correction_patterns(self) -> None:
+        cases = [
+            ("used to live in Baner, now in Wakad. AC not cooling", "Wakad"),
+            ("previously in Baner, currently in Kothrud. Fridge warm", "Kothrud"),
+            ("shifted to Hadapsar from Baner. Geyser leak", "Hadapsar"),
+            ("I am currently in Aundh, no longer in Pimpri", "Aundh"),
+            ("used to live in Baner, now in Bangalore", ""),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(extract_rules({"id": 740, "text": text})[0]["area"], expected)
+                if expected:
+                    rec_old, _ = apply_guardrails(
+                        741,
+                        text,
+                        {
+                            "area": "Baner",
+                            "area_quote": "Baner",
+                            "needs_human": False,
+                        },
+                        verify_quotes=True,
+                    )
+                    self.assertEqual(rec_old["area"], "")
+                    rec_new, _ = apply_guardrails(
+                        742,
+                        text,
+                        {
+                            "area": expected,
+                            "area_quote": expected,
+                            "needs_human": False,
+                        },
+                        verify_quotes=True,
+                    )
+                    self.assertEqual(rec_new["area"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()
