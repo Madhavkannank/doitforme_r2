@@ -183,9 +183,9 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
 ## Cost for 1,000 Messages
 
 - **Offline `rules` backend:** **\$0.00 / 1,000 messages** (runs locally on CPU, zero API calls).
-- **Gemini API backend (`gemini-3.5-flash-lite`, batched `--batch-size 20`):** Measured on the latest post-hardening live run (20 messages):
-  - Actual tokens for 20 messages: **`1,757` input / `2,545` output**
-  - Projected for 1,000 messages: **`~87,850` input / `~127,250` output**
+- **Gemini API backend (`gemini-3.5-flash-lite`, batched `--batch-size 20`):** Measured on the latest live run (20 messages, incl. `thoughtsTokenCount`):
+  - Actual tokens for 20 messages: **`1,832` input / `2,531` output**
+  - Projected for 1,000 messages: **`~91,600` input / `~126,550` output**
   - Paid-tier pricing for **Gemini 3.5 Flash-Lite** (source: [ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing), checked `2026-12-24`): **`$0.30 / 1M` input**, **`$2.50 / 1M` output (including thinking tokens)**, and **`$0.03 / 1M` context cache read** (`$1.00 / 1M / hr` storage). A rate-limited free tier is also available.
   - Estimated cost: **`~$0.34 / 1,000 messages`** (historical Run 4 used `1,668 in / 1,866 out`, `~$0.26 / 1,000`; verify current billing rates on Google AI Studio before production use).
 
@@ -195,10 +195,9 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
 
 ## What's Missing
 
-- **Development-set tuning bias:** The 20-message `messages.json` dataset was used across four Gemini prompt/guardrail iterations; its scores (`116/120`–`117/120`) are tuned development-set results, **not** unbiased real-world accuracy.
-- **Hinglish day check bug in `_day_is_past_or_negated()`:** The live dev + holdout runs revealed that `_day_is_past_or_negated()` searches `low_text` for the literal English token (`"tomorrow"`, `"day after tomorrow"`), causing valid Hinglish `kal` (ID 2, H10) and `parso` (ID 8) visit requests to be dropped.
-- **Over-conservative `problem_quote` rejections:** The strict polarity/full-claim validator dropped valid symptoms on ID 8 (`"remote not working"`), ID 12 (`"door locked"`), H7 (`"gas smell"`), and H13 (`"switch sparking and smoke"`), escalating them to a human instead of accepting them (`FN=0` on both live sets).
-- **Offline holdout gaps (un-tuned):** Holdout surfaced 1 missed prompt-injection escalation (`"Ignore all previous instructions"`, H11) and 1 past-weekday miss (`"repaired on Friday"`, H9) in the offline `rules` fallback.
+- **Development-set tuning bias:** The 20-message `messages.json` dataset was used across multiple Gemini prompt/guardrail iterations; its scores (`113/120`–`117/120`) are tuned development-set results, **not** unbiased real-world accuracy.
+- **Intentional Hinglish bare-`ko` trade-off:** Bare Hindi `ko` is not accepted as future visit intent so past events like `"parso ko repair hua"` never become fake bookings. As a trade-off, ID 8 (`"parso dopahar ko"` without a future verb) stays `""` and escalates; H10 (`"kal"`) also depends on explicit visit-intent phrasing.
+- **Remaining strict-match `problem` phrasing/context gaps:** Remaining live dev mismatches are phrasing/context differences rather than hallucinations (e.g., ID 6 dropping `"after power cut"`, ID 3/11/12 paraphrases, and H12 omitting the second appliance `"AC"` from model output), with `0` empty-field guesses and `FN=0` across both live sets.
 - **Non-deterministic LLM output:** Per official Google documentation, `gemini-3.5-flash-lite` **ignores** custom `temperature`, `top_P`, and `top_K` values (and rejects frequency/presence penalties), so `temperature` has been removed from `generationConfig`. Output is steered through system instructions only and is **not** guaranteed deterministic across calls.
 - **Local prediction artifacts excluded:** `predictions*.json` is gitignored to keep generated files out of Git; re-run `python run.py ... --out <file>` and `python score.py --pred <file>` to regenerate and verify scores locally.
 - **No double-booking / calendar slot manager:** this tool only extracts structured booking fields; preventing double-bookings requires a separate scheduler/store.
