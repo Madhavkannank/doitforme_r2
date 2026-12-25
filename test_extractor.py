@@ -792,7 +792,6 @@ class TestSchemaValidationBatchPromptAndInputs(unittest.TestCase):
             {"not": "a list"},
             ["raw string"],
             [{"id": 1}],
-            [{"id": 1, "text": ""}],
             [{"id": 1, "text": 123}],
             [{"id": None, "text": "AC not cooling"}],
             [{"id": True, "text": "AC not cooling"}],
@@ -1506,6 +1505,185 @@ class TestStructuredEvidenceEngine(unittest.TestCase):
         )
         self.assertEqual(rec_filler["problem"], "")
         self.assertFalse(rec_filler["needs_human"])
+
+
+    def test_appliance_variants_pune_localities_and_qualifiers(self) -> None:
+        # 1. Punctuation / close spelling variants accepted when grounded in message
+        rec_frij, _ = apply_guardrails(
+            1201,
+            "frij thanda nahi",
+            {"appliance": "fridge", "appliance_quote": "frij", "problem": "not cooling", "problem_quote": "thanda nahi", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_frij["appliance"], "fridge")
+        self.assertEqual(rec_frij["problem"], "not cooling")
+
+        rec_ac, _ = apply_guardrails(
+            1202,
+            "A/C not cooling",
+            {"appliance": "AC", "appliance_quote": "A/C", "problem": "not cooling", "problem_quote": "not cooling", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ac["appliance"], "AC")
+
+        # Hallucinated appliance still dropped
+        rec_bad_app, _ = apply_guardrails(
+            1203,
+            "Baner please help",
+            {"appliance": "fridge", "appliance_quote": "Baner", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_bad_app["appliance"], "")
+
+        # 2. Space-insensitive Pune localities + PCMC suburbs accepted; non-Pune still rejected
+        for loc in ("Shivajinagar", "Nigdi", "Ravet"):
+            with self.subTest(loc=loc):
+                rec_loc, _ = apply_guardrails(
+                    1204,
+                    f"AC not cooling in {loc}",
+                    {"appliance": "AC", "appliance_quote": "AC", "area": loc, "area_quote": loc, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertNotEqual(rec_loc["area"], "")
+
+        rec_non_pune, _ = apply_guardrails(
+            1205,
+            "AC not cooling in Bangalore",
+            {"appliance": "AC", "appliance_quote": "AC", "area": "Bangalore", "area_quote": "Bangalore", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_non_pune["area"], "")
+
+        # 3. Contextual modifier/part words do not trigger false unsupported-appliance escalation
+        rec_inv, _, _ = extract_rules({"id": 1206, "text": "inverter AC not cooling"})
+        self.assertFalse(rec_inv["needs_human"])
+        rec_fan, _, _ = extract_rules({"id": 1207, "text": "AC fan not working"})
+        self.assertFalse(rec_fan["needs_human"])
+        # Standalone unsupported appliances still escalate
+        self.assertTrue(extract_rules({"id": 1208, "text": "my inverter is dead"})[0]["needs_human"])
+        self.assertTrue(extract_rules({"id": 1209, "text": "ceiling fan not working"})[0]["needs_human"])
+
+    def test_day_aliases_visit_intent_since_last_week_and_drop_escalation(self) -> None:
+        # 4. General Hinglish visit/availability cues
+        for text in ("AC not cooling, kal aao", "AC not cooling, kal ghar pe hu"):
+            with self.subTest(text=text):
+                rec, _ = apply_guardrails(
+                    1210,
+                    text,
+                    {"appliance": "AC", "appliance_quote": "AC", "day": "tomorrow", "day_quote": "kal", "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["day"], "tomorrow")
+
+        # 5. Abbreviations, Hindi weekdays, and relative "or" pairs
+        for text, day, quote in [
+            ("AC not cooling tmrw", "tomorrow", "tmrw"),
+            ("AC not cooling somvar", "Monday", "somvar"),
+            ("AC not cooling today or tomorrow", "today or tomorrow", "today or tomorrow"),
+        ]:
+            with self.subTest(text=text):
+                rec, _ = apply_guardrails(
+                    1211,
+                    text,
+                    {"appliance": "AC", "appliance_quote": "AC", "day": day, "day_quote": quote, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["day"], day)
+
+        # Dropped invalid day escalates to human review
+        rec_drop, _ = apply_guardrails(
+            1212,
+            "AC not cooling next century",
+            {"appliance": "AC", "appliance_quote": "AC", "day": "tomorrow", "day_quote": "tomorrow", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_drop["day"], "")
+        self.assertTrue(rec_drop["needs_human"])
+
+        # 6. Hinglish "chalu nahi" supports "not turning on" and does NOT negate following area "Wakad"
+        rec_chalu, _ = apply_guardrails(
+            1213,
+            "fridge chalu nahi Wakad",
+            {
+                "appliance": "fridge",
+                "appliance_quote": "fridge",
+                "problem": "not turning on",
+                "problem_quote": "chalu nahi",
+                "area": "Wakad",
+                "area_quote": "Wakad",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_chalu["problem"], "not turning on")
+        self.assertEqual(rec_chalu["area"], "Wakad")
+        self.assertFalse(rec_chalu["needs_human"])
+
+        # 7. "since last week" keeps active fault without false complaint flag
+        rec_since, _ = apply_guardrails(
+            1214,
+            "AC not cooling since last week",
+            {
+                "appliance": "AC",
+                "appliance_quote": "AC",
+                "problem": "not cooling",
+                "problem_quote": "not cooling",
+                "needs_human": False,
+            },
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_since["problem"], "not cooling")
+        self.assertFalse(rec_since["needs_human"])
+
+    def test_phone_bom_empty_message_thoughts_tokens_and_api_fallback(self) -> None:
+        import tempfile
+        from pathlib import Path
+        import run as run_cli
+
+        # Phone edge cases
+        self.assertEqual(resolve_phone("order no 1234567890")[0], "")
+        self.assertEqual(resolve_phone("bill: 9876543210")[0], "")
+        self.assertEqual(resolve_phone("05550000001")[0], "5550000001")
+        phone, amb, _ = resolve_phone("old number 5550000001 hai, wife ka 5550000002")
+        self.assertEqual(phone, "")
+        self.assertTrue(amb)
+
+        # thoughtsTokenCount included in output_tokens
+        body = {
+            "candidates": [{"content": {"parts": [{"text": json.dumps([{"id": 1, "appliance": "AC", "appliance_quote": "AC", "needs_human": False}])}]}}],
+            "usageMetadata": {"promptTokenCount": 40, "candidatesTokenCount": 20, "thoughtsTokenCount": 35},
+        }
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(body).encode("utf-8")
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+        with patch("extractor.urllib.request.urlopen", return_value=mock_resp):
+            _, _, usage = extract_gemini_batch([{"id": 1, "text": "AC not cooling"}], api_key="fake-key")
+        self.assertEqual(usage["output_tokens"], 55)
+
+        # UTF-8 BOM + empty message + API failure fallback to extract_rules + needs_human=True
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_path = Path(tmpdir) / "bom.json"
+            out_path = Path(tmpdir) / "out.json"
+            in_path.write_text(
+                json.dumps([
+                    {"id": 1, "text": "AC not cooling in Kothrud 5550000001"},
+                    {"id": 2, "text": "   "},
+                ]),
+                encoding="utf-8-sig",
+            )
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "fake-key"}), patch(
+                "run.extract_gemini_batch", side_effect=RuntimeError("boom")
+            ), patch("run.extract_message", side_effect=RuntimeError("boom")):
+                rc = run_cli.main([str(in_path), "--mode", "gemini", "--out", str(out_path)])
+            self.assertEqual(rc, 0)
+            recs = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(recs[0]["appliance"], "AC")
+            self.assertEqual(recs[0]["area"], "Kothrud")
+            self.assertEqual(recs[0]["phone"], "5550000001")
+            self.assertTrue(recs[0]["needs_human"])
+            self.assertEqual(recs[1]["appliance"], "")
+            self.assertTrue(recs[1]["needs_human"])
 
 
 if __name__ == "__main__":

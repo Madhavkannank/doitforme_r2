@@ -6,10 +6,10 @@ Small Python CLI (stdlib only — zero `pip install`) that turns messy English a
 
 | Check | Result | Empty-Field Guesses | Escalations (`FN` = missed) |
 | --- | --- | ---: | --- |
-| Unit tests (offline, Ubuntu + Windows CI) | **68 / 68 OK** | — | — |
-| Live Gemini — Dev set (`messages.json`) | **114 / 120 (95.0%)** field · **14 / 20 (70.0%)** record | `0` | `TP=12 FP=0 FN=0 TN=8` |
-| Live Gemini — Validation set (`holdout_messages.json`) | **84 / 90 (93.3%)** field · **9 / 15 (60.0%)** record | `0` | `TP=9 FP=1 FN=0 TN=5` |
-| Est. cost (`gemini-3.5-flash-lite`, batched) | **`~$0.34 / 1,000 msgs`** (dev) · **`$0.00`** offline | — | — |
+| Unit tests (offline, Ubuntu + Windows CI) | **71 / 71 OK** | — | — |
+| Live Gemini — Dev set (`messages.json`) | **114 / 120 (95.0%)** field · **15 / 20 (75.0%)** record | `0` | `TP=12 FP=1 FN=0 TN=7` |
+| Live Gemini — Validation set (`holdout_messages.json`) | **83 / 90 (92.2%)** field · **9 / 15 (60.0%)** record | `0` | `TP=9 FP=1 FN=0 TN=5` |
+| Est. cost (`gemini-3.5-flash-lite`, batched, incl. thinking tokens) | **`~$0.34 / 1,000 msgs`** (dev) · **`$0.00`** offline | — | — |
 
 ## Labelling Conventions
 
@@ -221,3 +221,4 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
   - Addressed the follow-up correctness & integrity audit: polarity/full-claim problem validation (removed misleading `paani`/`ice` concept links and split `stop` vs `power_event`), enforced `PUNE_LOCALITIES` allowlist + negation/move checks on both backends, escalated mixed supported+unsupported appliances, escalated missing `needs_human` and empty/unclear messages, added dedicated `BATCH_SYSTEM_PROMPT`, rejected past/negated weekdays in `_is_valid_day_value()`, added strict scorer schema validation & record-level exact match, added strict `run.py` input validation, created the separate regression/validation dataset (`holdout_messages.json` / `holdout_gold.json`), added `.github/workflows/ci.yml`, and expanded tests.
   - Round 4 logic audit: temporal-first `_select_evidence_clause()`, clause-level `_analyze_gas_status()` (negation + uncertainty + hazards), independent `_active_symptom_clauses()` (preserving ongoing present-tense defects and separate appliance faults), expanded English/Hinglish negation, historical weekday suffix stripping, non-negated cancellation escalation (`_has_non_negated_cancel()`), and clause-aware Hinglish future-intent association.
   - Structured evidence refactor (`evidence.py`): replaced string-list fallbacks and independent gas/hazard regex checks with `ClauseSpan` + `EvidenceClaim` parsing and per-`(appliance, symptom)` claim resolution, unified `extract_problem_rules()`, `check_escalation_rules()`, and `apply_guardrails()` onto the same resolved claims, rejected healthy-state labels and narrow stale quotes (`"not cooling yesterday"`), corrected obsolete test expectations, and verified all 12 acceptance tests (`67/67 OK`).
+  - Dynamic guardrail & CLI hardening: accepted `A/C` / `frij` / close appliance spellings, space-normalized `PUNE_LOCALITIES` + missing PCMC suburbs, ignored `inverter`/`fan` qualifiers attached to supported appliances, added Hinglish visit/availability cues (`kal aao`, `kal ghar pe hu`), added `tmrw`/`somvar` aliases and relative-day `or` pairs with escalation on dropped days, added `chalu`/`turn_on` concept family and scoped Hinglish `nahi` locality negation, fixed `since last week` active-fault onset, skipped reference numbers and added trunk `0` in phone resolver (removing bare `hai` replacement), allowed empty messages to emit escalated blank rows, added `utf-8-sig` BOM loading, fell back to `extract_rules` + `needs_human=True` on API failures, included `thoughtsTokenCount` in output token accounting, and re-verified (`71/71 OK`, live dev `114/120` field / `15/20` record, live validation `83/90` field / `9/15` record).

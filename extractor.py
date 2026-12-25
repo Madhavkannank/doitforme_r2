@@ -14,6 +14,7 @@ Both modes pass through the same deterministic guardrails:
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -63,6 +64,18 @@ PUNE_LOCALITIES = (
     "Koregaon Park",
     "Kalyani Nagar",
     "Shivaji Nagar",
+    "Nigdi",
+    "Ravet",
+    "Akurdi",
+    "Bhosari",
+    "Punawale",
+    "Tathawade",
+    "Mundhwa",
+    "Ghorpadi",
+    "Dapodi",
+    "Sangvi",
+    "Ambegaon",
+    "Dhayari",
     "Model Colony",
     "Deccan Gymkhana",
     "Camp",
@@ -185,12 +198,25 @@ def _empty_record(msg_id: Any) -> dict[str, Any]:
     }
 
 
+_REF_NUMBER_PREFIX_RE = re.compile(
+    r"\b(?:order|bill|invoice|inv|ref|reference|ticket|complaint|awb|pin|id)"
+    r"(?:\s+(?:no\.?|number|id))?[\s:#\-]*$",
+    re.IGNORECASE,
+)
+
+
 def extract_phone_candidates(text: str) -> list[str]:
-    """Find 10-digit phone numbers allowing optional +91, spaces, or hyphens."""
+    """Find 10-digit phone numbers allowing optional +91 or leading 0, spaces, or hyphens.
+
+    Skips numbers immediately preceded by order/bill/invoice/ref labels.
+    """
     candidates: list[str] = []
-    # Match optional +91 / 91 prefix followed by 10 digits with optional single space/hyphen breaks.
-    pattern = re.compile(r"(?<!\d)(?:\+?91[\s\-]?)?(\d(?:[\s\-]?\d){9})(?!\d)")
+    # Match optional +91 / 91 or trunk 0 prefix followed by 10 digits with optional single space/hyphen breaks.
+    pattern = re.compile(r"(?<!\d)(?:(?:\+?91[\s\-]?)|0)?(\d(?:[\s\-]?\d){9})(?!\d)")
     for m in pattern.finditer(text):
+        prefix = text[max(0, m.start() - 25) : m.start()]
+        if _REF_NUMBER_PREFIX_RE.search(prefix):
+            continue
         digits = re.sub(r"\D", "", m.group(1))
         if len(digits) == 10 and digits not in candidates:
             candidates.append(digits)
@@ -216,7 +242,7 @@ def resolve_phone(text: str) -> tuple[str, bool, str]:
     low = text.lower()
     # Explicit replacement patterns mentioning old -> new
     replace_patterns = (
-        r"(?:purana|old)\D{0,20}(\d(?:[\s\-]?\d){9})\D{0,25}(?:ab|new|hai)\D{0,15}(\d(?:[\s\-]?\d){9})",
+        r"(?:purana|old)\D{0,20}(\d(?:[\s\-]?\d){9})\D{0,25}(?:ab|new)\D{0,15}(\d(?:[\s\-]?\d){9})",
         r"(?:changed|change|switched|updated)\D{0,20}(?:from)?\D{0,10}(\d(?:[\s\-]?\d){9})\D{0,15}(?:to)\D{0,10}(\d(?:[\s\-]?\d){9})",
         r"(?:use|call|new)\D{0,15}(\d(?:[\s\-]?\d){9})\D{0,20}(?:not|instead of)\D{0,15}(\d(?:[\s\-]?\d){9})",
     )
@@ -241,9 +267,9 @@ def extract_appliances(text: str) -> list[str]:
     found: list[tuple[int, str]] = []
     patterns = (
         ("washing machine", r"\bwashing\s+machine\b|\bwm\b"),
-        ("fridge", r"\bfridge\b|\brefrigerator\b"),
+        ("fridge", r"\bfridge\b|\bfrij\b|\brefrigerator\b"),
         ("geyser", r"\bgeyser\b|\bwater\s+heater\b"),
-        ("AC", r"\bac\b|\bair\s+conditioner\b"),
+        ("AC", r"(?<!\w)a/?c(?!\w)|\bair\s+conditioner\b"),
     )
     for label, pat in patterns:
         m = re.search(pat, low)
@@ -253,24 +279,58 @@ def extract_appliances(text: str) -> list[str]:
     return [label for _, label in found]
 
 
+_SUPPORTED_QUALIFIER_PATTERNS = frozenset({
+    r"\binverters?\b",
+    r"\bfans?\b",
+})
+
+_SUPPORTED_APP_NOUN_RE = r"(?:a/?c|air\s+conditioner|fridge|refrigerator|washing\s+machine|wm|geyser|water\s+heater)"
+
+
 def has_unsupported_appliance(text: str) -> bool:
     low = text.lower()
-    return any(re.search(pat, low) for pat in UNSUPPORTED_APPLIANCE_PATTERNS)
+    for pat in UNSUPPORTED_APPLIANCE_PATTERNS:
+        for m in re.finditer(pat, low):
+            if pat in _SUPPORTED_QUALIFIER_PATTERNS:
+                prefix = low[max(0, m.start() - 20) : m.start()]
+                suffix = low[m.end() : min(len(low), m.end() + 20)]
+                # Ignore modifier/part uses directly attached to a supported appliance
+                # (e.g., "inverter AC", "AC fan", "fridge fan"), while still escalating
+                # standalone "my inverter is dead" or "ceiling fan not working".
+                if re.search(rf"^\s+{_SUPPORTED_APP_NOUN_RE}\b", suffix) or re.search(
+                    rf"\b{_SUPPORTED_APP_NOUN_RE}\s+$", prefix
+                ):
+                    continue
+            return True
+    return False
+
+
+def _loc_key(name: str) -> str:
+    """Normalize locality string by removing whitespace, hyphens, and punctuation."""
+    return re.sub(r"[\s\-_.,]+", "", name.strip().lower())
 
 
 def _canonical_pune_locality(name: str) -> str:
-    """Return canonical casing if name is in PUNE_LOCALITIES, else ''."""
-    target = " ".join(name.strip(" ,.").lower().split())
+    """Return canonical casing if name matches PUNE_LOCALITIES (ignoring space/hyphen differences), else ''."""
+    target = _loc_key(name)
+    if not target:
+        return ""
     for loc in PUNE_LOCALITIES:
-        if loc.lower() == target:
+        if _loc_key(loc) == target:
             return loc
     return ""
+
+
+def _locality_regex(loc: str) -> str:
+    """Build a case-insensitive regex matching loc with optional spaces/hyphens between parts."""
+    parts = [re.escape(p) for p in re.split(r"[\s\-]+", loc.strip()) if p]
+    return r"\b" + r"[\s\-]*".join(parts) + r"\b"
 
 
 def _is_negated_or_old_locality(loc: str, text: str) -> bool:
     """Return True if every occurrence of loc in text is negated or an old/previous address."""
     low = text.lower()
-    pat = re.compile(r"\b" + re.escape(loc) + r"\b", re.IGNORECASE)
+    pat = re.compile(_locality_regex(loc), re.IGNORECASE)
     matches = list(pat.finditer(text))
     if not matches:
         return True
@@ -279,7 +339,14 @@ def _is_negated_or_old_locality(loc: str, text: str) -> bool:
         suffix = low[m.end() : min(len(low), m.end() + 25)]
         negated = bool(
             re.search(
-                r"\b(?:not|no|no\s+longer|nahi|isn't|isnt|wasn't|wasnt)(?:\s+(?:in|at|from|near|living\s+in|staying\s+in))?\s+$",
+                r"\b(?:not|no|no\s+longer|isn't|isnt|wasn't|wasnt)(?:\s+(?:in|at|from|near|living\s+in|staying\s+in))?\s+$",
+                prefix,
+            )
+            # Only treat Hindi "nahi" as negating a locality when linked by a preposition
+            # or standing alone as a clause negation, NOT when closing a symptom phrase
+            # like "fridge chalu nahi Wakad".
+            or re.search(
+                r"(?:\bnahi\s+(?:in|at|from|near)\s+$|(?:^|[,;.]\s*)nahi\s+$)",
                 prefix,
             )
         )
@@ -315,7 +382,7 @@ def _extract_current_locality_hint(text: str) -> str:
             # Take longest matching Pune locality starting at the captured phrase
             chunk = m.group(1).strip(" ,.;:!?").lower()
             for loc in sorted(PUNE_LOCALITIES, key=len, reverse=True):
-                if chunk == loc.lower() or chunk.startswith(loc.lower() + " ") or chunk.startswith(loc.lower() + ","):
+                if re.match(_locality_regex(loc) + r"(?:$|[\s,])", chunk, re.IGNORECASE):
                     if not _is_negated_or_old_locality(loc, text):
                         return loc
     return ""
@@ -335,7 +402,7 @@ def extract_area_rules(text: str) -> str:
 
     # 3. Match known Pune localities (longest names first), skipping negated/old addresses
     for loc in sorted(PUNE_LOCALITIES, key=len, reverse=True):
-        if re.search(r"\b" + re.escape(loc) + r"\b", text, re.IGNORECASE):
+        if re.search(_locality_regex(loc), text, re.IGNORECASE):
             if _is_negated_or_old_locality(loc, text):
                 continue
             return loc
@@ -374,8 +441,10 @@ def _is_pure_cancellation(low_text: str) -> bool:
 
 
 _FUTURE_INTENT_RE = (
-    r"\b(?:aa\s+sakte|aa\s+jao|aana|aaiye|bhej|bhejo|bhejna|visit|chahiye|"
-    r"schedule|book|karwana\s+hai|kar\s+do|karna\s+hai|karao|send\s+(?:someone|another|a\s+technician|technician))\b"
+    r"\b(?:aa\s+sakte|aa\s+jao|aa\s+jana|aa\s+jaiye|aao|aana|aaiye|bhej|bhejo|bhejna|visit|chahiye|"
+    r"schedule|book|karwana\s+hai|kar\s+do|karna\s+hai|karao|dekh\s+lo|"
+    r"ghar\s+pe\s+hu(?:n)?|available|free\s+hu(?:n)?|home\s+all\s+day|"
+    r"send\s+(?:someone|another|a\s+technician|technician))\b"
 )
 _PAST_VERB_RE = (
     r"\b(?:se|tha|thi|the|hua|hui|kiya|kiye|aaya|aayi|gaya|gayi|"
@@ -698,7 +767,12 @@ def check_escalation_rules(
     if active_hazard_claims(resolved):
         reasons.append("safety risk")
 
-    if re.search(r"\brefund\b|\bcomplaint\b|\bleaking\s+again\b|\blast\s+week\b|\bnot\s+fixed\b|\bworst\b", low):
+    if re.search(
+        r"\brefund\b|\bcomplaint\b|\bleaking\s+again\b|\bnot\s+fixed\b|\bworst\b|"
+        r"\b(?:came|visited|repaired|fixed|serviced|already\s+came)\s+(?:\w+\s+)?last\s+week\b|"
+        r"\blast\s+week\s+(?:you|they|technician|visit|repair)\b",
+        low,
+    ):
         reasons.append("complaint or refund")
 
     if _has_non_negated_cancel(low) or re.search(
@@ -745,8 +819,15 @@ def check_escalation_rules(
 
 _DAY_TEXT_ALIASES = {
     "today": r"\b(?:today|aaj)\b",
-    "tomorrow": r"\b(?:tomorrow|kal)\b",
+    "tomorrow": r"\b(?:tomorrow|tmrw|tmr|kal)\b",
     "day after tomorrow": r"\b(?:day\s+after\s+tomorrow|parso)\b",
+    "monday": r"\b(?:monday|mon|somvar|somwar)\b",
+    "tuesday": r"\b(?:tuesday|tue|tues|mangalvar|mangalwar)\b",
+    "wednesday": r"\b(?:wednesday|wed|budhvar|budhwar)\b",
+    "thursday": r"\b(?:thursday|thu|thurs|guruvar|guruwar)\b",
+    "friday": r"\b(?:friday|fri|shukravar|shukrawar)\b",
+    "saturday": r"\b(?:saturday|sat|shanivar|shaniwar)\b",
+    "sunday": r"\b(?:sunday|sun|ravivar|raviwar)\b",
 }
 
 
@@ -812,7 +893,8 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
 
     # Reject time-of-day / non-day values like "day after 5pm".
     day_union = "|".join(DAY_WORDS)
-    valid_pattern = rf"^(?:today|tomorrow|day after tomorrow|{day_union}|(?:{day_union})\s+or\s+(?:{day_union}))$"
+    single_day = rf"(?:today|tomorrow|day after tomorrow|{day_union})"
+    valid_pattern = rf"^(?:{single_day}|{single_day}\s+or\s+{single_day})$"
     if not re.match(valid_pattern, low_day):
         return False, f"dropped invalid day format: {day!r}"
 
@@ -828,13 +910,13 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
             return False, f"dropped day {day!r}: quote {quote!r} does not mention it"
 
     # Prevent inferring "today" / "tomorrow" / "day after tomorrow" without explicit day words.
-    if low_day == "today" and not re.search(r"\b(?:today|aaj)\b", low_quote):
+    if low_day == "today" and not re.search(_DAY_TEXT_ALIASES["today"], low_quote):
         return False, f"dropped inferred 'today' without explicit day word in quote {quote!r}"
-    if low_day == "tomorrow" and not re.search(r"\b(?:tomorrow|kal)\b", low_quote):
+    if low_day == "tomorrow" and not re.search(_DAY_TEXT_ALIASES["tomorrow"], low_quote):
         return False, f"dropped inferred 'tomorrow' without explicit day word in quote {quote!r}"
-    if low_day == "tomorrow" and not re.search(r"\btomorrow\b", low_quote) and _kal_is_past_or_ambiguous(low_text):
+    if low_day == "tomorrow" and not re.search(r"\b(?:tomorrow|tmrw|tmr)\b", low_quote) and _kal_is_past_or_ambiguous(low_text):
         return False, "dropped ambiguous/past Hindi 'kal' without visit intent"
-    if low_day == "day after tomorrow" and not re.search(r"\b(?:day\s+after\s+tomorrow|parso)\b", low_quote):
+    if low_day == "day after tomorrow" and not re.search(_DAY_TEXT_ALIASES["day after tomorrow"], low_quote):
         return False, f"dropped inferred 'day after tomorrow' without explicit day word in quote {quote!r}"
     if (
         low_day == "day after tomorrow"
@@ -847,11 +929,33 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
 
 
 _APPLIANCE_TEXT_PATTERNS = {
-    "AC": r"\bac\b|\bair\s+conditioner\b",
-    "fridge": r"\bfridge\b|\brefrigerator\b",
+    "AC": r"(?<!\w)a/?c(?!\w)|\bair\s+conditioner\b",
+    "fridge": r"\bfridge\b|\bfrij\b|\brefrigerator\b",
     "washing machine": r"\bwashing\s+machine\b|\bwm\b",
     "geyser": r"\bgeyser\b|\bwater\s+heater\b",
 }
+
+_APPLIANCE_FUZZY_BASES = {
+    "AC": ("ac",),
+    "fridge": ("fridge", "refrigerator"),
+    "washing machine": ("washing machine",),
+    "geyser": ("geyser",),
+}
+
+
+def _quote_supports_appliance(canonical: str, low_quote: str) -> bool:
+    """Verify low_quote matches canonical appliance regex or a close single-word spelling variant
+    (e.g. 'frij' -> 'fridge'), while still rejecting unrelated words like 'Baner'."""
+    if re.search(_APPLIANCE_TEXT_PATTERNS[canonical], low_quote):
+        return True
+    tokens = re.findall(r"[a-z]+", low_quote)
+    for base in _APPLIANCE_FUZZY_BASES.get(canonical, ()):
+        if len(base) < 4:
+            continue
+        for tok in tokens:
+            if len(tok) >= 4 and difflib.SequenceMatcher(None, tok, base).ratio() >= 0.72:
+                return True
+    return False
 
 # Non-symptom tokens stripped before checking whether problem_quote actually contains evidence.
 _NON_SYMPTOM_TOKENS = {
@@ -886,6 +990,7 @@ _SYMPTOM_CONCEPTS: dict[str, set[str]] = {
     "leak": {"leak", "leaking", "leaks", "leaked", "leakage", "drip", "dripping", "seep", "tapak"},
     "noise": {"noise", "noisy", "loud", "sound", "rattle", "rattling", "buzz", "buzzing", "humming", "vibrate", "vibrating", "aawaz", "awaaz"},
     "stop": {"stop", "stopped", "dead", "off", "band", "start", "starting", "turn"},
+    "turn_on": {"chalu", "start", "starting", "turn", "turning", "on"},
     "power_event": {"power", "cut", "voltage", "trip", "tripping", "surge"},
     "negation": {"not", "no", "nahi", "nhi", "never", "off", "dead", "band", "stopped", "stop"},
     "failure": {"fail", "failed", "failure", "broken", "damage", "damaged", "kharab", "stuck", "jam", "jammed", "lock", "locked", "fault", "error"},
@@ -1107,11 +1212,9 @@ def apply_guardrails(
         if p in allowed_lower:
             canonical = allowed_lower[p]
             if verify_quotes:
-                pat = _APPLIANCE_TEXT_PATTERNS[canonical]
-                in_text = bool(re.search(pat, low_text))
                 quote_in_text = bool(low_app_quote) and low_app_quote in low_text
-                in_quote = quote_in_text and bool(re.search(pat, low_app_quote))
-                if not in_text or not in_quote:
+                in_quote = quote_in_text and _quote_supports_appliance(canonical, low_app_quote)
+                if not in_quote:
                     notes.append(f"dropped unverified appliance: {canonical!r}")
                     continue
             if canonical not in kept_apps:
@@ -1167,8 +1270,8 @@ def apply_guardrails(
             if (
                 not quote
                 or low_quote not in low_text
-                or canonical_area.lower() not in low_quote
-                or canonical_area.lower() not in low_text
+                or not re.search(_locality_regex(canonical_area), low_quote, re.IGNORECASE)
+                or not re.search(_locality_regex(canonical_area), low_text, re.IGNORECASE)
             ):
                 notes.append(f"dropped unverified area: {area!r}")
                 area = ""
@@ -1189,6 +1292,7 @@ def apply_guardrails(
         if not ok:
             notes.append(day_note)
             day = ""
+            escalate_for_evidence = True
     rec["day"] = day
 
     # 5. Phone — deterministic regex resolver always overrides LLM guesses
@@ -1320,7 +1424,8 @@ def extract_gemini(
     usage_meta = body.get("usageMetadata", {}) or {}
     usage = {
         "input_tokens": int(usage_meta.get("promptTokenCount", 0) or 0),
-        "output_tokens": int(usage_meta.get("candidatesTokenCount", 0) or 0),
+        "output_tokens": int(usage_meta.get("candidatesTokenCount", 0) or 0)
+        + int(usage_meta.get("thoughtsTokenCount", 0) or 0),
     }
 
     try:
@@ -1403,7 +1508,8 @@ def extract_gemini_batch(
     usage_meta = body.get("usageMetadata", {}) or {}
     usage = {
         "input_tokens": int(usage_meta.get("promptTokenCount", 0) or 0),
-        "output_tokens": int(usage_meta.get("candidatesTokenCount", 0) or 0),
+        "output_tokens": int(usage_meta.get("candidatesTokenCount", 0) or 0)
+        + int(usage_meta.get("thoughtsTokenCount", 0) or 0),
     }
 
     try:

@@ -104,7 +104,16 @@ def _clause_temporal_status(low: str) -> str:
         )
     )
 
+    has_since_onset = bool(
+        re.search(
+            r"\bsince\s+(?:yesterday|last\s+week|last\s+month|kal|parso|"
+            r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+            low,
+        )
+    )
     if has_explicit_current:
+        return "current"
+    if has_since_onset and not re.search(r"\b(?:was|were|had|repaired|fixed|hua|hui|tha|thi)\b", low):
         return "current"
     if has_past_marker:
         # Present-tense ongoing fault with start-time ("is not cooling since yesterday",

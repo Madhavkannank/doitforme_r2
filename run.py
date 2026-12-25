@@ -16,7 +16,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from extractor import _empty_record, _load_dotenv_if_present, extract_gemini_batch, extract_message
+from extractor import (
+    _empty_record,
+    _load_dotenv_if_present,
+    extract_gemini_batch,
+    extract_message,
+    extract_rules,
+)
 
 # Published Gemini 3.5 Flash-Lite paid-tier standard rates (USD per 1M tokens).
 # Source: https://ai.google.dev/gemini-api/docs/pricing (checked 2026-12-24).
@@ -47,8 +53,6 @@ def validate_input_messages(messages: Any) -> list[dict[str, Any]]:
             raise ValueError(
                 f"Message[{idx - 1}] must have a string 'text' field, got {msg.get('text')!r}"
             )
-        if not msg["text"].strip():
-            raise ValueError(f"Message[{idx - 1}] has empty/whitespace-only 'text'")
 
         has_id = "id" in msg
         if has_id:
@@ -83,7 +87,7 @@ def validate_input_messages(messages: Any) -> list[dict[str, Any]]:
 
 
 def load_messages(path: Path) -> list[dict[str, Any]]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     return validate_input_messages(data)
 
 
@@ -174,36 +178,57 @@ def main(argv: list[str] | None = None) -> int:
         backend_used = f"gemini:{selected_model}"
         for start in range(0, len(normalized_messages), args.batch_size):
             chunk = normalized_messages[start : start + args.batch_size]
-            try:
-                recs, chunk_reasons, usage = extract_gemini_batch(
-                    chunk, api_key=api_key, model=selected_model
-                )
-                results.extend(recs)
-                reasons_map.update(chunk_reasons)
-                total_in += usage.get("input_tokens", 0)
-                total_out += usage.get("output_tokens", 0)
-            except Exception as batch_err:
-                print(
-                    f"Warning: batch [{start}:{start + len(chunk)}] failed ({batch_err}); "
-                    "retrying messages individually.",
-                    file=sys.stderr,
-                )
-                for msg in chunk:
-                    try:
-                        rec, notes, usage, backend_used = extract_message(
-                            msg, mode=args.mode, model=args.model
-                        )
-                        results.append(rec)
-                        reasons_map[rec["id"]] = notes
-                        total_in += usage.get("input_tokens", 0)
-                        total_out += usage.get("output_tokens", 0)
-                    except Exception as single_err:
-                        fallback = _empty_record(msg["id"])
-                        fallback["needs_human"] = True
-                        results.append(fallback)
-                        reasons_map[msg["id"]] = [f"API error fallback: {single_err}"]
+            non_empty_chunk = [m for m in chunk if m["text"].strip()]
+            empty_ids = {m["id"] for m in chunk if not m["text"].strip()}
+            chunk_by_id: dict[Any, dict[str, Any]] = {}
+            chunk_reasons: dict[Any, list[str]] = {}
+            for eid in empty_ids:
+                blank = _empty_record(eid)
+                blank["needs_human"] = True
+                chunk_by_id[eid] = blank
+                chunk_reasons[eid] = ["empty message"]
+            if non_empty_chunk:
+                try:
+                    recs, api_reasons, usage = extract_gemini_batch(
+                        non_empty_chunk, api_key=api_key, model=selected_model
+                    )
+                    for r in recs:
+                        chunk_by_id[r["id"]] = r
+                    chunk_reasons.update(api_reasons)
+                    total_in += usage.get("input_tokens", 0)
+                    total_out += usage.get("output_tokens", 0)
+                except Exception as batch_err:
+                    print(
+                        f"Warning: batch [{start}:{start + len(chunk)}] failed ({batch_err}); "
+                        "retrying messages individually.",
+                        file=sys.stderr,
+                    )
+                    for msg in non_empty_chunk:
+                        try:
+                            rec, notes, usage, backend_used = extract_message(
+                                msg, mode=args.mode, model=args.model
+                            )
+                            chunk_by_id[rec["id"]] = rec
+                            chunk_reasons[rec["id"]] = notes
+                            total_in += usage.get("input_tokens", 0)
+                            total_out += usage.get("output_tokens", 0)
+                        except Exception as single_err:
+                            fallback, fb_notes, _ = extract_rules(msg)
+                            fallback["needs_human"] = True
+                            chunk_by_id[msg["id"]] = fallback
+                            chunk_reasons[msg["id"]] = [f"API error fallback: {single_err}", *fb_notes]
+            for msg in chunk:
+                mid = msg["id"]
+                results.append(chunk_by_id[mid])
+                reasons_map[mid] = chunk_reasons.get(mid, [])
     else:
         for msg in normalized_messages:
+            if not msg["text"].strip():
+                blank = _empty_record(msg["id"])
+                blank["needs_human"] = True
+                results.append(blank)
+                reasons_map[msg["id"]] = ["empty message"]
+                continue
             try:
                 rec, notes, usage, backend_used = extract_message(msg, mode=args.mode, model=args.model)
                 results.append(rec)
@@ -211,10 +236,10 @@ def main(argv: list[str] | None = None) -> int:
                 total_in += usage.get("input_tokens", 0)
                 total_out += usage.get("output_tokens", 0)
             except Exception as single_err:
-                fallback = _empty_record(msg["id"])
+                fallback, fb_notes, _ = extract_rules(msg)
                 fallback["needs_human"] = True
                 results.append(fallback)
-                reasons_map[msg["id"]] = [f"API error fallback: {single_err}"]
+                reasons_map[msg["id"]] = [f"API error fallback: {single_err}", *fb_notes]
 
     if args.out is not None:
         args.out.write_text(json.dumps(results, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
