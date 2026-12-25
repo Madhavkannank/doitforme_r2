@@ -157,6 +157,15 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
 
 ## AI Use
 
-- **Claude:** Helped plan labelling conventions and the initial architecture (Gemini API + regex phone resolver + quote checks).
-- **Antigravity (Gemini Helium):** Built and hardened `extractor.py`, `evidence.py`, `run.py`, `score.py`, `test_extractor.py`, `.github/workflows/ci.yml`, and this `README.md`.
-- **Gemini (`gemini-3.5-flash-lite`):** Runtime extraction model invoked via the Gemini REST API (when `GEMINI_API_KEY` is set).
+- **Claude:** Suggested labelling conventions, initial architecture (Gemini API + regex phone resolver + quote checks), and implementation prompt.
+- **Gemini (`gemini-3.5-flash-lite`):** Runtime extraction model invoked via the Gemini REST API when `GEMINI_API_KEY` is set.
+- **Antigravity (Gemini Helium):**
+  - Implemented `extractor.py`, `run.py`, `score.py`, `test_extractor.py`, `.env.example`, and `.gitignore`.
+  - Probed live Gemini Flash models, switched default to `gemini-3.5-flash-lite`, added retry/backoff and single-call batching (`--batch-size 20`).
+  - Removed the earlier fuzzy word-overlap scorer, aligned `score.py` to score `run.py` output strictly, and added SHA-256 fingerprinted `problem_judgements.json`.
+  - Added strict scorer schema validation (exact string/bool types, unique/matching IDs, record-level exact match) and `run.py` input validation.
+  - Added `BATCH_SYSTEM_PROMPT`, strict batch ID alignment (no positional fallback), and offline `extract_rules` fallback with `needs_human=True` on API failures.
+  - Built `evidence.py` (`ClauseSpan` + `EvidenceClaim`) to unify problem extraction, safety escalation, gas/negation handling, and stale-claim checks.
+  - Hardened area, day, phone, and appliance checks (non-Pune blocklist, negation/move handling, `kal`/`parso` context, clause-level `inverter`/`fan`, reference-number skip, trunk `0`, synonyms `aircon`/`washer`/`friz`).
+  - Added `utf-8-sig` BOM loading, empty-message escalation, `thoughtsTokenCount` accounting, and fixed the API-failure footer message.
+  - Created the validation dataset (`holdout_messages.json` / `holdout_gold.json`), `.github/workflows/ci.yml` (Ubuntu + Windows), regression/adversarial tests (`72/72 OK`), and this `README.md`.
