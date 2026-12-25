@@ -1685,6 +1685,111 @@ class TestStructuredEvidenceEngine(unittest.TestCase):
             self.assertEqual(recs[1]["appliance"], "")
             self.assertTrue(recs[1]["needs_human"])
 
+    def test_architectural_fixes_open_suburbs_clauses_synonyms_and_api_footer(self) -> None:
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        import run as run_cli
+
+        # 1. Grounded novel English problem phrases pass untouched
+        for text, prob in [
+            ("fridge ice not forming", "ice not forming"),
+            ("fridge door gasket torn", "door gasket torn"),
+            ("AC display flickering E4", "display flickering E4"),
+        ]:
+            with self.subTest(text=text):
+                rec, _ = apply_guardrails(
+                    1301,
+                    text,
+                    {"appliance": "fridge" if "fridge" in text else "AC", "appliance_quote": "fridge" if "fridge" in text else "AC", "problem": prob, "problem_quote": prob, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec["problem"], prob)
+                self.assertFalse(rec["needs_human"])
+
+        # 2. Grounded Pune/PCMC suburbs not in PUNE_LOCALITIES accepted in LLM mode;
+        #    major non-Pune cities and negated/ungrounded areas remain rejected.
+        for loc in ("Pimple Gurav", "Moshi", "Keshav Nagar", "Charholi"):
+            with self.subTest(loc=loc):
+                rec_ok, _ = apply_guardrails(
+                    1302,
+                    f"AC not cooling in {loc}",
+                    {"appliance": "AC", "appliance_quote": "AC", "area": loc, "area_quote": loc, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_ok["area"], loc)
+        for non_pune in ("Mumbai", "Bangalore", "Chennai", "Delhi"):
+            with self.subTest(non_pune=non_pune):
+                rec_bad, _ = apply_guardrails(
+                    1303,
+                    f"AC not cooling in {non_pune}",
+                    {"appliance": "AC", "appliance_quote": "AC", "area": non_pune, "area_quote": non_pune, "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_bad["area"], "")
+
+        # 3. Clause-level modifier/part association for inverter/fan
+        self.assertFalse(extract_rules({"id": 1304, "text": "AC ka fan not working"})[0]["needs_human"])
+        self.assertFalse(extract_rules({"id": 1305, "text": "inverter split AC not cooling"})[0]["needs_human"])
+        # List separator means two separate items -> MUST still escalate
+        self.assertTrue(extract_rules({"id": 1306, "text": "AC and fan both need repair"})[0]["needs_human"])
+        self.assertTrue(extract_rules({"id": 1307, "text": "my inverter is dead"})[0]["needs_human"])
+        self.assertTrue(extract_rules({"id": 1308, "text": "ceiling fan not working"})[0]["needs_human"])
+
+        # 4. General Hinglish modal/availability intent for kal while keeping past events rejected
+        for text in ("AC not cooling, kal aa sakta hai", "AC not cooling, kal chalega", "AC not cooling, kal slot milega"):
+            with self.subTest(text=text):
+                rec_k, _ = apply_guardrails(
+                    1309,
+                    text,
+                    {"appliance": "AC", "appliance_quote": "AC", "day": "tomorrow", "day_quote": "kal", "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_k["day"], "tomorrow")
+                self.assertFalse(rec_k["needs_human"])
+        for past in ("kal se AC kharab hai", "parso ko repair hua"):
+            with self.subTest(past=past):
+                rec_p, _ = apply_guardrails(
+                    1310,
+                    past,
+                    {"appliance": "AC", "appliance_quote": "AC", "day": "tomorrow" if "kal" in past else "day after tomorrow", "day_quote": "kal" if "kal" in past else "parso", "needs_human": False},
+                    verify_quotes=True,
+                )
+                self.assertEqual(rec_p["day"], "")
+
+        # 5. Appliance synonyms accepted in both offline and LLM modes
+        rec_aircon, _ = apply_guardrails(
+            1311,
+            "aircon not cooling",
+            {"appliance": "AC", "appliance_quote": "aircon", "problem": "not cooling", "problem_quote": "not cooling", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_aircon["appliance"], "AC")
+        rec_washer, _ = apply_guardrails(
+            1312,
+            "washer not spinning",
+            {"appliance": "washing machine", "appliance_quote": "washer", "problem": "not spinning", "problem_quote": "not spinning", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_washer["appliance"], "washing machine")
+        self.assertEqual(extract_rules({"id": 1313, "text": "aircon not cooling"})[0]["appliance"], "AC")
+        self.assertEqual(extract_rules({"id": 1314, "text": "washer not spinning"})[0]["appliance"], "washing machine")
+
+        # 6. Footer on total API failure does NOT say "offline rule-based backend"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_path = Path(tmpdir) / "in.json"
+            in_path.write_text(json.dumps([{"id": 1, "text": "AC not cooling in Kothrud"}]), encoding="utf-8")
+            buf = io.StringIO()
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "bad-key"}), patch(
+                "run.extract_gemini_batch", side_effect=RuntimeError("HTTP 400 bad key")
+            ), patch("run.extract_message", side_effect=RuntimeError("HTTP 400 bad key")), redirect_stdout(buf):
+                rc = run_cli.main([str(in_path), "--mode", "gemini"])
+            out = buf.getvalue()
+            self.assertEqual(rc, 0)
+            self.assertIn("API error fallback", out)
+            self.assertNotIn("offline rule-based backend", out)
+
 
 if __name__ == "__main__":
     unittest.main()

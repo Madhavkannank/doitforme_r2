@@ -163,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     reasons_map: dict[Any, list[str]] = {}
     total_in = 0
     total_out = 0
+    api_fallback_count = 0
     backend_used = "rules"
 
     _load_dotenv_if_present()
@@ -213,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                             total_in += usage.get("input_tokens", 0)
                             total_out += usage.get("output_tokens", 0)
                         except Exception as single_err:
+                            api_fallback_count += 1
                             fallback, fb_notes, _ = extract_rules(msg)
                             fallback["needs_human"] = True
                             chunk_by_id[msg["id"]] = fallback
@@ -236,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                 total_in += usage.get("input_tokens", 0)
                 total_out += usage.get("output_tokens", 0)
             except Exception as single_err:
+                api_fallback_count += 1
                 fallback, fb_notes, _ = extract_rules(msg)
                 fallback["needs_human"] = True
                 results.append(fallback)
@@ -258,10 +261,21 @@ def main(argv: list[str] | None = None) -> int:
             est_cost = (est_in / 1_000_000) * REF_INPUT_USD_PER_1M + (
                 est_out / 1_000_000
             ) * REF_OUTPUT_USD_PER_1M
+            fallback_note = (
+                f" ({api_fallback_count} message(s) fell back to offline rules due to API error)"
+                if api_fallback_count
+                else ""
+            )
             print(
                 f"Tokens: {total_in} in / {total_out} out "
                 f"(~{est_in:.0f} in / ~{est_out:.0f} out per 1,000 msgs; "
                 f"est. ~${est_cost:.2f} / 1,000 msgs at ${REF_INPUT_USD_PER_1M}/1M in, ${REF_OUTPUT_USD_PER_1M}/1M out)"
+                f"{fallback_note}"
+            )
+        elif api_fallback_count:
+            print(
+                f"API error fallback: {api_fallback_count}/{len(results)} message(s) fell back "
+                "to offline rules and were escalated (needs_human=True). Cost: $0.00."
             )
         else:
             print("Cost: $0.00 / 1,000 messages (offline rule-based backend).")

@@ -266,10 +266,10 @@ def extract_appliances(text: str) -> list[str]:
     low = text.lower()
     found: list[tuple[int, str]] = []
     patterns = (
-        ("washing machine", r"\bwashing\s+machine\b|\bwm\b"),
-        ("fridge", r"\bfridge\b|\bfrij\b|\brefrigerator\b"),
-        ("geyser", r"\bgeyser\b|\bwater\s+heater\b"),
-        ("AC", r"(?<!\w)a/?c(?!\w)|\bair\s+conditioner\b"),
+        ("washing machine", r"\bwashing\s+machine\b|\bwash\s+machine\b|\bwasher\b|\blaundry\s+machine\b|\bwm\b"),
+        ("fridge", r"\bfridge\b|\bfrij\b|\bfriz\b|\brefrigerator\b"),
+        ("geyser", r"\bgeyser\b|\bgiser\b|\bgijar\b|\bgeaser\b|\bwater\s+heater\b"),
+        ("AC", r"(?<!\w)a/?c(?!\w)|\bair\s*con(?:ditioner)?\b"),
     )
     for label, pat in patterns:
         m = re.search(pat, low)
@@ -284,24 +284,57 @@ _SUPPORTED_QUALIFIER_PATTERNS = frozenset({
     r"\bfans?\b",
 })
 
-_SUPPORTED_APP_NOUN_RE = r"(?:a/?c|air\s+conditioner|fridge|refrigerator|washing\s+machine|wm|geyser|water\s+heater)"
+_SUPPORTED_APP_NOUN_RE = (
+    r"(?:a/?c|air\s*con(?:ditioner)?|fridge|frij|friz|refrigerator|"
+    r"washing\s+machine|wash\s+machine|washer|wm|geyser|giser|gijar|water\s+heater)"
+)
+
+# Major Indian cities/states outside Pune metro area (rejected even in quote-grounded LLM mode).
+_NON_PUNE_LOCATIONS = frozenset({
+    "mumbai", "navi mumbai", "thane", "kalyan", "dombivli", "vasai", "virar", "panvel",
+    "delhi", "new delhi", "noida", "greater noida", "gurgaon", "gurugram", "faridabad", "ghaziabad",
+    "bangalore", "bengaluru", "mysore", "mysuru", "mangalore", "hubli",
+    "chennai", "coimbatore", "madurai", "trichy", "salem",
+    "hyderabad", "secunderabad", "warangal", "vizag", "visakhapatnam", "vijayawada",
+    "kolkata", "howrah", "durgapur", "siliguri",
+    "ahmedabad", "surat", "vadodara", "rajkot", "gandhinagar",
+    "jaipur", "jodhpur", "udaipur", "kota",
+    "lucknow", "kanpur", "agra", "varanasi", "prayagraj", "allahabad",
+    "nagpur", "nashik", "aurangabad", "chhatrapati sambhajinagar", "solapur", "kolhapur", "satara", "sangli",
+    "indore", "bhopal", "jabalpur", "gwalior",
+    "patna", "ranchi", "bhubaneswar", "raipur", "guwahati",
+    "kochi", "cochin", "trivandrum", "thiruvananthapuram", "kozhikode",
+    "chandigarh", "ludhiana", "amritsar", "jalandhar", "dehradun",
+    "goa", "panaji", "margao", "maharashtra", "karnataka", "gujarat", "kerala", "tamil nadu",
+    "telangana", "andhra pradesh", "rajasthan", "uttar pradesh", "madhya pradesh", "west bengal", "punjab",
+})
+
+_NON_APPLIANCE_LIST_SEP_RE = re.compile(r"\b(?:and|or|also|both|aur|bhi|plus)\b|[,;/+&]", re.IGNORECASE)
+
+
+def _is_non_pune_location(name: str) -> bool:
+    norm = " ".join(name.strip(" ,.;:!?").lower().split())
+    return norm in _NON_PUNE_LOCATIONS
 
 
 def has_unsupported_appliance(text: str) -> bool:
-    low = text.lower()
-    for pat in UNSUPPORTED_APPLIANCE_PATTERNS:
-        for m in re.finditer(pat, low):
-            if pat in _SUPPORTED_QUALIFIER_PATTERNS:
-                prefix = low[max(0, m.start() - 20) : m.start()]
-                suffix = low[m.end() : min(len(low), m.end() + 20)]
-                # Ignore modifier/part uses directly attached to a supported appliance
-                # (e.g., "inverter AC", "AC fan", "fridge fan"), while still escalating
-                # standalone "my inverter is dead" or "ceiling fan not working".
-                if re.search(rf"^\s+{_SUPPORTED_APP_NOUN_RE}\b", suffix) or re.search(
-                    rf"\b{_SUPPORTED_APP_NOUN_RE}\s+$", prefix
-                ):
-                    continue
-            return True
+    clauses = _split_clauses(text.lower())
+    for cl in clauses:
+        for pat in UNSUPPORTED_APPLIANCE_PATTERNS:
+            for m in re.finditer(pat, cl):
+                if pat in _SUPPORTED_QUALIFIER_PATTERNS:
+                    # Treat modifier/part words (e.g. "inverter split AC", "AC ka fan",
+                    # "fridge ke fan") as part of the supported appliance when a supported
+                    # appliance is in the same clause with NO list separator between them.
+                    is_qualified = False
+                    for am in re.finditer(_SUPPORTED_APP_NOUN_RE, cl):
+                        between = cl[min(m.end(), am.end()) : max(m.start(), am.start())]
+                        if not _NON_APPLIANCE_LIST_SEP_RE.search(between):
+                            is_qualified = True
+                            break
+                    if is_qualified:
+                        continue
+                return True
     return False
 
 
@@ -441,9 +474,11 @@ def _is_pure_cancellation(low_text: str) -> bool:
 
 
 _FUTURE_INTENT_RE = (
-    r"\b(?:aa\s+sakte|aa\s+jao|aa\s+jana|aa\s+jaiye|aao|aana|aaiye|bhej|bhejo|bhejna|visit|chahiye|"
-    r"schedule|book|karwana\s+hai|kar\s+do|karna\s+hai|karao|dekh\s+lo|"
+    r"\b(?:aa\s+sakt[aei]|aa\s+jao|aa\s+jana|aa\s+jaiye|aa(?:ye|yega|ega)|aao|aana|aaiye|"
+    r"bhej|bhejo|bhejna|bula|visit|chahiye|chalega|chalta|sakt[aei]|hoga|hogi|"
+    r"schedule|book|karwa(?:na)?|kar\s+do|karna\s+hai|karao|dekh\s+lo|"
     r"ghar\s+pe\s+hu(?:n)?|available|free\s+hu(?:n)?|home\s+all\s+day|"
+    r"slot|timing|prefer|possible|convenient|works|"
     r"send\s+(?:someone|another|a\s+technician|technician))\b"
 )
 _PAST_VERB_RE = (
@@ -929,16 +964,16 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
 
 
 _APPLIANCE_TEXT_PATTERNS = {
-    "AC": r"(?<!\w)a/?c(?!\w)|\bair\s+conditioner\b",
-    "fridge": r"\bfridge\b|\bfrij\b|\brefrigerator\b",
-    "washing machine": r"\bwashing\s+machine\b|\bwm\b",
-    "geyser": r"\bgeyser\b|\bwater\s+heater\b",
+    "AC": r"(?<!\w)a/?c(?!\w)|\bair\s*con(?:ditioner)?\b",
+    "fridge": r"\bfridge\b|\bfrij\b|\bfriz\b|\brefrigerator\b",
+    "washing machine": r"\bwashing\s+machine\b|\bwash\s+machine\b|\bwasher\b|\blaundry\s+machine\b|\bwm\b",
+    "geyser": r"\bgeyser\b|\bgiser\b|\bgijar\b|\bgeaser\b|\bwater\s+heater\b",
 }
 
 _APPLIANCE_FUZZY_BASES = {
-    "AC": ("ac",),
+    "AC": ("ac", "aircon"),
     "fridge": ("fridge", "refrigerator"),
-    "washing machine": ("washing machine",),
+    "washing machine": ("washing machine", "washer"),
     "geyser": ("geyser",),
 }
 
@@ -1257,29 +1292,37 @@ def apply_guardrails(
             escalate_for_evidence = True
     rec["problem"] = problem
 
-    # 3. Area — enforce PUNE_LOCALITIES allowlist + exact-value quote binding + negation/old checks
+    # 3. Area — enforce non-Pune blocklist + exact-value quote binding + negation/old checks.
+    #    Offline rules mode keeps the PUNE_LOCALITIES allowlist (since regex has no world knowledge).
+    #    LLM mode accepts any grounded locality (so Pune/PCMC suburbs like Pimple Gurav or Moshi
+    #    aren't silently deleted), while still blocking major non-Pune cities and negated/old areas.
     area = str(raw.get("area", "") or "").strip()
     if area:
         canonical_area = _canonical_pune_locality(area)
-        if not canonical_area:
+        if _is_non_pune_location(area):
             notes.append(f"dropped non-Pune or unsupported area: {area!r}")
             area = ""
         elif verify_quotes:
+            resolved_area = canonical_area or " ".join(area.split())
             quote = str(raw.get("area_quote", "") or "").strip()
             low_quote = quote.lower()
+            area_pat = _locality_regex(resolved_area)
             if (
                 not quote
                 or low_quote not in low_text
-                or not re.search(_locality_regex(canonical_area), low_quote, re.IGNORECASE)
-                or not re.search(_locality_regex(canonical_area), low_text, re.IGNORECASE)
+                or not re.search(area_pat, low_quote, re.IGNORECASE)
+                or not re.search(area_pat, low_text, re.IGNORECASE)
             ):
                 notes.append(f"dropped unverified area: {area!r}")
                 area = ""
-            elif _is_negated_or_old_locality(canonical_area, text):
-                notes.append(f"dropped negated or old area: {canonical_area!r}")
+            elif _is_negated_or_old_locality(resolved_area, text):
+                notes.append(f"dropped negated or old area: {resolved_area!r}")
                 area = ""
             else:
-                area = canonical_area
+                area = resolved_area
+        elif not canonical_area:
+            notes.append(f"dropped non-Pune or unsupported area: {area!r}")
+            area = ""
         else:
             area = canonical_area
     rec["area"] = area
