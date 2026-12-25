@@ -1,0 +1,902 @@
+[
+    {
+        "id": 1,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kothrud",
+        "day": "tomorrow",
+        "phone": "5552000001",
+        "needs_human": false
+    },
+    {
+        "id": 2,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Wakad",
+        "day": "tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 3,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Baner",
+        "day": "",
+        "phone": "5552000003",
+        "needs_human": false
+    },
+    {
+        "id": 4,
+        "appliance": "washing machine",
+        "problem": "loud noise while draining",
+        "area": "Aundh",
+        "day": "Friday",
+        "phone": "5552000004",
+        "needs_human": false
+    },
+    {
+        "id": 5,
+        "appliance": "AC",
+        "problem": "water leaking",
+        "area": "Hadapsar",
+        "day": "",
+        "phone": "5552000005",
+        "needs_human": false
+    },
+    {
+        "id": 6,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "5552000006",
+        "needs_human": false
+    },
+    {
+        "id": 7,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Pimpri",
+        "day": "tomorrow",
+        "phone": "5552000007",
+        "needs_human": false
+    },
+    {
+        "id": 8,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Viman Nagar",
+        "day": "today",
+        "phone": "5552000008",
+        "needs_human": false
+    },
+    {
+        "id": 9,
+        "appliance": "washing machine",
+        "problem": "drum not spinning",
+        "area": "Hinjewadi",
+        "day": "Tuesday",
+        "phone": "5552000009",
+        "needs_human": false
+    },
+    {
+        "id": 10,
+        "appliance": "fridge",
+        "problem": "door gasket torn",
+        "area": "Magarpatta",
+        "day": "Wednesday",
+        "phone": "5552000010",
+        "needs_human": false
+    },
+    {
+        "id": 11,
+        "appliance": "AC",
+        "problem": "display flickering E4 error",
+        "area": "Bavdhan",
+        "day": "",
+        "phone": "5552000011",
+        "needs_human": false
+    },
+    {
+        "id": 12,
+        "appliance": "washing machine",
+        "problem": "vibrating heavily",
+        "area": "Pashan",
+        "day": "tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 13,
+        "appliance": "geyser",
+        "problem": "thermostat tripping",
+        "area": "Warje",
+        "day": "Thursday",
+        "phone": "5552000013",
+        "needs_human": false
+    },
+    {
+        "id": 14,
+        "appliance": "AC",
+        "problem": "remote buttons stuck",
+        "area": "Kondhwa",
+        "day": "",
+        "phone": "5552000014",
+        "needs_human": false
+    },
+    {
+        "id": 15,
+        "appliance": "fridge",
+        "problem": "ice not forming",
+        "area": "Katraj",
+        "day": "",
+        "phone": "5552000015",
+        "needs_human": false
+    },
+    {
+        "id": 16,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Shivaji Nagar",
+        "day": "tomorrow",
+        "phone": "5552000016",
+        "needs_human": false
+    },
+    {
+        "id": 17,
+        "appliance": "fridge",
+        "problem": "water leaking",
+        "area": "Pimple Gurav",
+        "day": "tomorrow",
+        "phone": "5552000017",
+        "needs_human": false
+    },
+    {
+        "id": 18,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Moshi",
+        "day": "Monday",
+        "phone": "5552000018",
+        "needs_human": false
+    },
+    {
+        "id": 19,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Nigdi",
+        "day": "",
+        "phone": "5552000019",
+        "needs_human": false
+    },
+    {
+        "id": 20,
+        "appliance": "washing machine",
+        "problem": "not draining",
+        "area": "Ravet",
+        "day": "Wednesday",
+        "phone": "5552000020",
+        "needs_human": false
+    },
+    {
+        "id": 21,
+        "appliance": "AC",
+        "problem": "low cooling",
+        "area": "Tathawade",
+        "day": "tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 22,
+        "appliance": "fridge",
+        "problem": "buzzing noise",
+        "area": "Punawale",
+        "day": "today",
+        "phone": "5552000022",
+        "needs_human": false
+    },
+    {
+        "id": 23,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Keshav Nagar",
+        "day": "Saturday",
+        "phone": "5552000023",
+        "needs_human": false
+    },
+    {
+        "id": 24,
+        "appliance": "AC",
+        "problem": "fan not working",
+        "area": "Charholi",
+        "day": "tomorrow",
+        "phone": "5552000024",
+        "needs_human": false
+    },
+    {
+        "id": 25,
+        "appliance": "fridge",
+        "problem": "light not working",
+        "area": "Akurdi",
+        "day": "",
+        "phone": "5552000025",
+        "needs_human": false
+    },
+    {
+        "id": 26,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kothrud",
+        "day": "",
+        "phone": "5552000026",
+        "needs_human": false
+    },
+    {
+        "id": 27,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Baner",
+        "day": "",
+        "phone": "5552000027",
+        "needs_human": false
+    },
+    {
+        "id": 28,
+        "appliance": "geyser",
+        "problem": "leaking again",
+        "area": "Wakad",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 29,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Aundh",
+        "day": "Friday",
+        "phone": "5552000029",
+        "needs_human": true
+    },
+    {
+        "id": 30,
+        "appliance": "AC",
+        "problem": "stopped working",
+        "area": "Kharadi",
+        "day": "tomorrow",
+        "phone": "5552000030",
+        "needs_human": false
+    },
+    {
+        "id": 31,
+        "appliance": "washing machine",
+        "problem": "making noise",
+        "area": "Pimpri",
+        "day": "",
+        "phone": "5552000031",
+        "needs_human": false
+    },
+    {
+        "id": 32,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Hadapsar",
+        "day": "",
+        "phone": "5552000032",
+        "needs_human": false
+    },
+    {
+        "id": 33,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Magarpatta",
+        "day": "today or tomorrow",
+        "phone": "5552000033",
+        "needs_human": false
+    },
+    {
+        "id": 34,
+        "appliance": "washing machine",
+        "problem": "door stuck",
+        "area": "Camp",
+        "day": "Thursday or Friday",
+        "phone": "5552000034",
+        "needs_human": false
+    },
+    {
+        "id": 35,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Hinjewadi",
+        "day": "Thursday",
+        "phone": "5552000035",
+        "needs_human": false
+    },
+    {
+        "id": 36,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 37,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Baner",
+        "day": "Monday",
+        "phone": "5552000037",
+        "needs_human": true
+    },
+    {
+        "id": 38,
+        "appliance": "fridge",
+        "problem": "leaking",
+        "area": "Wakad",
+        "day": "Wednesday",
+        "phone": "5552000038",
+        "needs_human": true
+    },
+    {
+        "id": 39,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kothrud",
+        "day": "Friday",
+        "phone": "5552000039",
+        "needs_human": false
+    },
+    {
+        "id": 40,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Aundh",
+        "day": "day after tomorrow",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 41,
+        "appliance": "washing machine",
+        "problem": "stopped",
+        "area": "Bavdhan",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 42,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Pashan",
+        "day": "Wednesday",
+        "phone": "5552000042",
+        "needs_human": false
+    },
+    {
+        "id": 43,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Warje",
+        "day": "Saturday",
+        "phone": "5552000043",
+        "needs_human": false
+    },
+    {
+        "id": 44,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Kondhwa",
+        "day": "today",
+        "phone": "5552000044",
+        "needs_human": false
+    },
+    {
+        "id": 45,
+        "appliance": "AC",
+        "problem": "stopped working",
+        "area": "Katraj",
+        "day": "",
+        "phone": "5552000045",
+        "needs_human": false
+    },
+    {
+        "id": 46,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kothrud",
+        "day": "",
+        "phone": "5552000046",
+        "needs_human": false
+    },
+    {
+        "id": 47,
+        "appliance": "fridge",
+        "problem": "leaking",
+        "area": "Baner",
+        "day": "",
+        "phone": "5552000047",
+        "needs_human": false
+    },
+    {
+        "id": 48,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5552000048",
+        "needs_human": false
+    },
+    {
+        "id": 49,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Pimpri",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 50,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Hadapsar",
+        "day": "",
+        "phone": "5552000050",
+        "needs_human": false
+    },
+    {
+        "id": 51,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Aundh",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 52,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 53,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "5552000056",
+        "needs_human": true
+    },
+    {
+        "id": 54,
+        "appliance": "geyser",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "5552000058",
+        "needs_human": true
+    },
+    {
+        "id": 55,
+        "appliance": "washing machine",
+        "problem": "",
+        "area": "Magarpatta",
+        "day": "",
+        "phone": "5552000059",
+        "needs_human": false
+    },
+    {
+        "id": 56,
+        "appliance": "AC",
+        "problem": "burning smell and sparks from plug",
+        "area": "Kothrud",
+        "day": "",
+        "phone": "5552000056",
+        "needs_human": true
+    },
+    {
+        "id": 57,
+        "appliance": "geyser",
+        "problem": "electric shock",
+        "area": "Baner",
+        "day": "",
+        "phone": "5552000057",
+        "needs_human": true
+    },
+    {
+        "id": 58,
+        "appliance": "washing machine",
+        "problem": "smoke from back panel",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5552000058",
+        "needs_human": true
+    },
+    {
+        "id": 59,
+        "appliance": "fridge",
+        "problem": "gas smell",
+        "area": "Aundh",
+        "day": "",
+        "phone": "5552000059",
+        "needs_human": true
+    },
+    {
+        "id": 60,
+        "appliance": "AC",
+        "problem": "gas leak",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "5552000060",
+        "needs_human": true
+    },
+    {
+        "id": 61,
+        "appliance": "AC",
+        "problem": "low gas",
+        "area": "Pimpri",
+        "day": "",
+        "phone": "5552000061",
+        "needs_human": true
+    },
+    {
+        "id": 62,
+        "appliance": "fridge",
+        "problem": "low gas",
+        "area": "Hadapsar",
+        "day": "",
+        "phone": "5552000062",
+        "needs_human": true
+    },
+    {
+        "id": 63,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Camp",
+        "day": "",
+        "phone": "5552000063",
+        "needs_human": false
+    },
+    {
+        "id": 64,
+        "appliance": "AC",
+        "problem": "",
+        "area": "Hinjewadi",
+        "day": "",
+        "phone": "5552000064",
+        "needs_human": true
+    },
+    {
+        "id": 65,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "Bavdhan",
+        "day": "",
+        "phone": "5552000065",
+        "needs_human": false
+    },
+    {
+        "id": 66,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "",
+        "day": "",
+        "phone": "5552000066",
+        "needs_human": false
+    },
+    {
+        "id": 67,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "",
+        "day": "",
+        "phone": "5552000067",
+        "needs_human": false
+    },
+    {
+        "id": 68,
+        "appliance": "geyser",
+        "problem": "not heating",
+        "area": "",
+        "day": "",
+        "phone": "5552000068",
+        "needs_human": false
+    },
+    {
+        "id": 69,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5552000069",
+        "needs_human": false
+    },
+    {
+        "id": 70,
+        "appliance": "fridge",
+        "problem": "leaking",
+        "area": "Aundh",
+        "day": "",
+        "phone": "5552000070",
+        "needs_human": false
+    },
+    {
+        "id": 71,
+        "appliance": "washing machine",
+        "problem": "making noise",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "5552000071",
+        "needs_human": false
+    },
+    {
+        "id": 72,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Balewadi",
+        "day": "",
+        "phone": "5552000072",
+        "needs_human": false
+    },
+    {
+        "id": 73,
+        "appliance": "geyser",
+        "problem": "leaking",
+        "area": "Viman Nagar",
+        "day": "",
+        "phone": "5552000073",
+        "needs_human": false
+    },
+    {
+        "id": 74,
+        "appliance": "fridge",
+        "problem": "not turning on",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5552000074",
+        "needs_human": false
+    },
+    {
+        "id": 75,
+        "appliance": "AC",
+        "problem": "not cooling",
+        "area": "Pashan",
+        "day": "",
+        "phone": "5552000075",
+        "needs_human": false
+    },
+    {
+        "id": 76,
+        "appliance": "",
+        "problem": "",
+        "area": "Kothrud",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 77,
+        "appliance": "",
+        "problem": "stopped heating",
+        "area": "Baner",
+        "day": "",
+        "phone": "5552000077",
+        "needs_human": true
+    },
+    {
+        "id": 78,
+        "appliance": "",
+        "problem": "not working",
+        "area": "Wakad",
+        "day": "",
+        "phone": "5552000078",
+        "needs_human": true
+    },
+    {
+        "id": 79,
+        "appliance": "",
+        "problem": "dead",
+        "area": "Aundh",
+        "day": "",
+        "phone": "5552000079",
+        "needs_human": true
+    },
+    {
+        "id": 80,
+        "appliance": "AC",
+        "problem": "",
+        "area": "Kharadi",
+        "day": "",
+        "phone": "5552000080",
+        "needs_human": true
+    },
+    {
+        "id": 81,
+        "appliance": "AC",
+        "problem": "",
+        "area": "Pimpri",
+        "day": "",
+        "phone": "5552000081",
+        "needs_human": true
+    },
+    {
+        "id": 82,
+        "appliance": "fridge, AC",
+        "problem": "stopped cooling",
+        "area": "Hadapsar",
+        "day": "",
+        "phone": "5552000082",
+        "needs_human": true
+    },
+    {
+        "id": 83,
+        "appliance": "AC",
+        "problem": "servicing needed",
+        "area": "Hinjewadi",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 84,
+        "appliance": "fridge",
+        "problem": "not cooling",
+        "area": "Camp",
+        "day": "",
+        "phone": "5552000084",
+        "needs_human": true
+    },
+    {
+        "id": 85,
+        "appliance": "AC",
+        "problem": "servicing needed",
+        "area": "Koregaon Park",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 86,
+        "appliance": "washing machine",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 87,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 88,
+        "appliance": "fridge",
+        "problem": "leaking again",
+        "area": "",
+        "day": "",
+        "phone": "5552000088",
+        "needs_human": true
+    },
+    {
+        "id": 89,
+        "appliance": "washing machine",
+        "problem": "not fixed properly",
+        "area": "Magarpatta",
+        "day": "",
+        "phone": "5552000089",
+        "needs_human": true
+    },
+    {
+        "id": 90,
+        "appliance": "fridge",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 91,
+        "appliance": "geyser",
+        "problem": "servicing needed",
+        "area": "Kondhwa",
+        "day": "tomorrow",
+        "phone": "5552000091",
+        "needs_human": false
+    },
+    {
+        "id": 92,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 93,
+        "appliance": "fridge",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": false
+    },
+    {
+        "id": 94,
+        "appliance": "geyser",
+        "problem": "",
+        "area": "Katraj",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 95,
+        "appliance": "AC",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 96,
+        "appliance": "AC",
+        "problem": "",
+        "area": "Baner",
+        "day": "today",
+        "phone": "5552000096",
+        "needs_human": true
+    },
+    {
+        "id": 97,
+        "appliance": "fridge",
+        "problem": "leaking",
+        "area": "Wakad",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 98,
+        "appliance": "",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 99,
+        "appliance": "",
+        "problem": "",
+        "area": "",
+        "day": "",
+        "phone": "",
+        "needs_human": true
+    },
+    {
+        "id": 100,
+        "appliance": "fridge",
+        "problem": "ice not forming",
+        "area": "Pimple Saudagar",
+        "day": "tomorrow",
+        "phone": "5552000100",
+        "needs_human": false
+    }
+]

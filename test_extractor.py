@@ -1140,7 +1140,7 @@ class TestRound3AuditFixes(unittest.TestCase):
         cases = [
             ("Cancel my Friday booking and reschedule to Monday.", "Monday", True),
             ("Cancel my booking for tomorrow.", "", True),
-            ("Move my Monday booking to Wednesday.", "Wednesday", False),
+            ("Move my Monday booking to Wednesday.", "Wednesday", True),
             ("Do not cancel; send someone Friday.", "Friday", False),
         ]
         for text, expected_day, expected_escalate in cases:
@@ -1789,6 +1789,59 @@ class TestStructuredEvidenceEngine(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("API error fallback", out)
             self.assertNotIn("offline rule-based backend", out)
+
+    def test_plural_acs_general_escalations_and_hinglish_ice_vibration(self) -> None:
+        # Plural "ACs" recognized in both offline and LLM modes
+        rec_acs, _, _ = extract_rules({"id": 1401, "text": "Need annual maintenance for 5 ACs in hotel."})
+        self.assertEqual(rec_acs["appliance"], "AC")
+        self.assertTrue(rec_acs["needs_human"])
+
+        rec_acs_llm, _ = apply_guardrails(
+            1402,
+            "Need servicing for 5 ACs",
+            {"appliance": "AC", "appliance_quote": "5 ACs", "problem": "servicing needed", "problem_quote": "servicing", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_acs_llm["appliance"], "AC")
+
+        # Offline general repeat-defect, prior-visit, move-booking, and phone-update escalations
+        for text in (
+            "geyser ka repair hua tha, ab phir leaking hai",
+            "Technician visited last Monday. AC not cooling.",
+            "Move my Tuesday booking to Wednesday. Fridge leaking.",
+            "Changed my phone from 5552000057 to 5552000058.",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(extract_rules({"id": 1403, "text": text})[0]["needs_human"])
+
+        # Hinglish symptom concepts ("barf nahi jam rahi" -> "ice not forming", "vibration bahut" -> "vibrating")
+        rec_ice, _ = apply_guardrails(
+            1404,
+            "barf nahi jam rahi fridge mein",
+            {"appliance": "fridge", "appliance_quote": "fridge", "problem": "ice not forming", "problem_quote": "barf nahi jam rahi", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ice["problem"], "ice not forming")
+        self.assertFalse(rec_ice["needs_human"])
+
+        rec_vib, _ = apply_guardrails(
+            1405,
+            "washing machine vibration bahut kar raha hai",
+            {"appliance": "washing machine", "appliance_quote": "washing machine", "problem": "vibrating", "problem_quote": "vibration bahut", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_vib["problem"], "vibrating")
+        self.assertFalse(rec_vib["needs_human"])
+
+        # Existing guardrail preserved: "ice tray is full" must NOT validate "not cooling"
+        rec_ice_bad, _ = apply_guardrails(
+            1406,
+            "fridge ice tray is full",
+            {"appliance": "fridge", "appliance_quote": "fridge", "problem": "not cooling", "problem_quote": "ice tray is full", "needs_human": False},
+            verify_quotes=True,
+        )
+        self.assertEqual(rec_ice_bad["problem"], "")
+        self.assertTrue(rec_ice_bad["needs_human"])
 
 
 if __name__ == "__main__":

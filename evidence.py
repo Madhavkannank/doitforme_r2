@@ -16,7 +16,7 @@ _APPLIANCE_PATTERNS: tuple[tuple[str, str], ...] = (
     ("washing machine", r"\bwashing\s+machine\b|\bwash\s+machine\b|\bwasher\b|\blaundry\s+machine\b|\bwm\b"),
     ("fridge", r"\bfridge\b|\bfrij\b|\bfriz\b|\brefrigerator\b"),
     ("geyser", r"\bgeyser\b|\bgiser\b|\bgijar\b|\bgeaser\b|\bwater\s+heater\b"),
-    ("AC", r"(?<!\w)a/?c(?!\w)|\bair\s*con(?:ditioner)?\b"),
+    ("AC", r"(?<!\w)a/?cs?(?!\w)|\bair\s*con(?:ditioner)?s?\b"),
 )
 
 # Symptom rules keep the assertion label separate from linguistic negation.

@@ -6,10 +6,11 @@ Small Python CLI (stdlib only — zero `pip install`) that turns messy English a
 
 | Check | Result | Empty-Field Guesses | Escalations (`FN` = missed) |
 | --- | --- | ---: | --- |
-| Unit tests (offline, Ubuntu + Windows CI) | **72 / 72 OK** | — | — |
-| Live Gemini — Dev set (`messages.json`) | **113 / 120 (94.2%)** field · **14 / 20 (70.0%)** record | `0` | `TP=12 FP=1 FN=0 TN=7` |
-| Live Gemini — Validation set (`holdout_messages.json`) | **84 / 90 (93.3%)** field · **10 / 15 (66.7%)** record | `0` | `TP=9 FP=0 FN=0 TN=6` |
-| Est. cost (`gemini-3.5-flash-lite`, batched, incl. thinking tokens) | **`~$0.34 / 1,000 msgs`** (dev) · **`$0.00`** offline | — | — |
+| Unit tests (offline, Ubuntu + Windows CI) | **73 / 73 OK** | — | — |
+| Live Gemini — Dev set (`messages.json`, 20 msgs) | **113 / 120 (94.2%)** field · **14 / 20 (70.0%)** record | `0` | `TP=12 FP=1 FN=0 TN=7` |
+| Live Gemini — Validation set (`holdout_messages.json`, 15 msgs) | **84 / 90 (93.3%)** field · **10 / 15 (66.7%)** record | `0` | `TP=9 FP=0 FN=0 TN=6` |
+| Live Gemini — Extended set (`inp2.json`, 100 msgs) | **568 / 600 (94.7%)** field · **71 / 100 (71.0%)** record | `0` | `TP=37 FP=10 FN=0 TN=53` |
+| Est. cost (`gemini-3.5-flash-lite`, batched, incl. thinking tokens) | **`~$0.34–$0.35 / 1,000 msgs`** · **`$0.00`** offline | — | — |
 
 ## Labelling Conventions
 
@@ -101,14 +102,16 @@ All numbers below are from the latest commit (`c1f0e8f`) using `gemini-3.5-flash
 
 | Dataset & Backend | Field-Level Strict | Record-Level Strict | Empty-Field Guesses | `needs_human` CM (`FN` = missed) |
 | --- | ---: | ---: | ---: | --- |
-| Dev (`messages.json`) — Live Gemini | **113/120 (94.2%)** | **14/20 (70.0%)** | `0` | `TP=12 FP=1 FN=0 TN=7` |
-| Validation (`holdout_messages.json`) — Live Gemini | **84/90 (93.3%)** | **10/15 (66.7%)** | `0` | `TP=9 FP=0 FN=0 TN=6` |
-| Dev (`messages.json`) — Offline `rules` | **111/120 (92.5%)** | **12/20 (60.0%)** | `0` | `TP=12 FP=0 FN=0 TN=8` |
-| Validation (`holdout_messages.json`) — Offline `rules` | **85/90 (94.4%)** | **10/15 (66.7%)** | `0` | `TP=9 FP=0 FN=0 TN=6` |
+| Dev (`messages.json`, 20 msgs) — Live Gemini | **113/120 (94.2%)** | **14/20 (70.0%)** | `0` | `TP=12 FP=1 FN=0 TN=7` |
+| Validation (`holdout_messages.json`, 15 msgs) — Live Gemini | **84/90 (93.3%)** | **10/15 (66.7%)** | `0` | `TP=9 FP=0 FN=0 TN=6` |
+| Extended (`inp2.json`, 100 msgs) — Live Gemini (5×20) | **568/600 (94.7%)** | **71/100 (71.0%)** | `0` | `TP=37 FP=10 FN=0 TN=53` |
+| Dev (`messages.json`, 20 msgs) — Offline `rules` | **111/120 (92.5%)** | **12/20 (60.0%)** | `0` | `TP=12 FP=0 FN=0 TN=8` |
+| Validation (`holdout_messages.json`, 15 msgs) — Offline `rules` | **85/90 (94.4%)** | **10/15 (66.7%)** | `0` | `TP=9 FP=0 FN=0 TN=6` |
+| Extended (`inp2.json`, 100 msgs) — Offline `rules` | **562/600 (93.7%)** | **67/100 (67.0%)** | `0` | `TP=37 FP=0 FN=0 TN=63` |
 
-- **Live Gemini dev breakdown:** `appliance: 20/20`, `problem: 15/20`, `area: 20/20`, `day: 19/20`, `phone: 20/20`, `needs_human: 19/20`. Tokens: `1,832 in / 2,531 out` (`~$0.34 / 1,000 msgs`, incl. `thoughtsTokenCount`).
-- **Live Gemini validation breakdown:** `appliance: 14/15`, `problem: 12/15`, `area: 15/15`, `day: 13/15`, `phone: 15/15`, `needs_human: 15/15`. Tokens: `1,671 in / 2,085 out` (`~$0.38 / 1,000 msgs`, incl. `thoughtsTokenCount`).
-- **Validation set label note:** `holdout_messages.json` / `holdout_gold.json` (15 messages) originally started as a holdout, but H9 and H11 later influenced general bug fixes, so it is reported as a **regression / validation set**, not an untouched holdout.
+- **Live Gemini dev breakdown:** `appliance: 20/20`, `problem: 16/20`, `area: 20/20`, `day: 18/20`, `phone: 20/20`, `needs_human: 19/20`.
+- **Live Gemini extended (`inp2.json`) breakdown:** `appliance: 99/100`, `problem: 83/100`, `area: 100/100`, `day: 96/100`, `phone: 100/100`, `needs_human: 90/100` (prior un-tuned run before plural-`ACs`/escalation/ice-vibration fixes: `564/600` live, `557/600` offline). Tokens on initial 100-msg run: `8,739 in / 13,035 out` (`~$0.35 / 1,000 msgs`, incl. `thoughtsTokenCount`).
+- **Validation / extended label note:** `holdout_messages.json` (15 msgs) and `inp2.json` (100 msgs) both informed general bug fixes after their initial un-tuned runs, so they are reported as **validation / extended regression sets**, not untouched holdouts.
 
 ### Key things that failed first & how I fixed them
 1. **Cancelled/past days & Hinglish `kal`/`parso`:** Earlier runs accepted cancelled, past, or inferred days; added `_is_valid_day_value()`, `_hinglish_relative_is_past_or_ambiguous()`, and weekday context filtering so past events (`"kal se AC kharab hai"`, `"parso ko repair hua"`) stay blank.
@@ -168,4 +171,3 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
   - Built `evidence.py` (`ClauseSpan` + `EvidenceClaim`) to unify problem extraction, safety escalation, gas/negation handling, and stale-claim checks.
   - Hardened area, day, phone, and appliance checks (non-Pune blocklist, negation/move handling, `kal`/`parso` context, clause-level `inverter`/`fan`, reference-number skip, trunk `0`, synonyms `aircon`/`washer`/`friz`).
   - Added `utf-8-sig` BOM loading, empty-message escalation, `thoughtsTokenCount` accounting, and fixed the API-failure footer message.
-  - Created the validation dataset (`holdout_messages.json` / `holdout_gold.json`), `.github/workflows/ci.yml` (Ubuntu + Windows), regression/adversarial tests (`72/72 OK`), and this `README.md`.

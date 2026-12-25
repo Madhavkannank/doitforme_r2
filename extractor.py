@@ -269,7 +269,7 @@ def extract_appliances(text: str) -> list[str]:
         ("washing machine", r"\bwashing\s+machine\b|\bwash\s+machine\b|\bwasher\b|\blaundry\s+machine\b|\bwm\b"),
         ("fridge", r"\bfridge\b|\bfrij\b|\bfriz\b|\brefrigerator\b"),
         ("geyser", r"\bgeyser\b|\bgiser\b|\bgijar\b|\bgeaser\b|\bwater\s+heater\b"),
-        ("AC", r"(?<!\w)a/?c(?!\w)|\bair\s*con(?:ditioner)?\b"),
+        ("AC", r"(?<!\w)a/?cs?(?!\w)|\bair\s*con(?:ditioner)?s?\b"),
     )
     for label, pat in patterns:
         m = re.search(pat, low)
@@ -285,7 +285,7 @@ _SUPPORTED_QUALIFIER_PATTERNS = frozenset({
 })
 
 _SUPPORTED_APP_NOUN_RE = (
-    r"(?:a/?c|air\s*con(?:ditioner)?|fridge|frij|friz|refrigerator|"
+    r"(?:a/?cs?|air\s*con(?:ditioner)?s?|fridge|frij|friz|refrigerator|"
     r"washing\s+machine|wash\s+machine|washer|wm|geyser|giser|gijar|water\s+heater)"
 )
 
@@ -804,14 +804,18 @@ def check_escalation_rules(
 
     if re.search(
         r"\brefund\b|\bcomplaint\b|\bleaking\s+again\b|\bnot\s+fixed\b|\bworst\b|"
-        r"\b(?:came|visited|repaired|fixed|serviced|already\s+came)\s+(?:\w+\s+)?last\s+week\b|"
-        r"\blast\s+week\s+(?:you|they|technician|visit|repair)\b",
+        r"\b(?:came|visited|repaired|fixed|serviced|already\s+came)\s+(?:on\s+|last\s+)?"
+        r"(?:last\s+week|week|month|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|"
+        r"\blast\s+week\s+(?:you|they|technician|visit|repair)\b|"
+        r"\b(?:phir|dobara|wapas)\s+(?:se\s+)?(?:leak|kharab|band|noise|spark|problem|issue)\w*\b",
         low,
     ):
         reasons.append("complaint or refund")
 
     if _has_non_negated_cancel(low) or re.search(
-        r"\bnumber\s+change\b|\bbooking\s+same\s+rakhna\b|\breschedule\b|\bpostpone\b|\bchange\s+my\s+booking\b",
+        r"\bnumber\s+change\b|\bbooking\s+same\s+rakhna\b|\breschedule\b|\bpostpone\b|"
+        r"\bchange\s+my\s+booking\b|\bmove\s+(?:my|the)\s+(?:\w+\s+){0,3}(?:booking|visit|slot|appointment)\b|"
+        r"\b(?:changed|change|updated|update)\s+(?:my\s+)?(?:phone|number|contact)\b",
         low,
     ):
         reasons.append("cancel or change to existing booking")
@@ -964,7 +968,7 @@ def _is_valid_day_value(day: str, quote: str, text: str) -> tuple[bool, str]:
 
 
 _APPLIANCE_TEXT_PATTERNS = {
-    "AC": r"(?<!\w)a/?c(?!\w)|\bair\s*con(?:ditioner)?\b",
+    "AC": r"(?<!\w)a/?cs?(?!\w)|\bair\s*con(?:ditioner)?s?\b",
     "fridge": r"\bfridge\b|\bfrij\b|\bfriz\b|\brefrigerator\b",
     "washing machine": r"\bwashing\s+machine\b|\bwash\s+machine\b|\bwasher\b|\blaundry\s+machine\b|\bwm\b",
     "geyser": r"\bgeyser\b|\bgiser\b|\bgijar\b|\bgeaser\b|\bwater\s+heater\b",
@@ -1023,7 +1027,8 @@ _SYMPTOM_CONCEPTS: dict[str, set[str]] = {
     "cool": {"cool", "cooling", "cold", "chill", "chilling", "thanda"},
     "heat": {"heat", "heating", "hot", "warm", "garam"},
     "leak": {"leak", "leaking", "leaks", "leaked", "leakage", "drip", "dripping", "seep", "tapak"},
-    "noise": {"noise", "noisy", "loud", "sound", "rattle", "rattling", "buzz", "buzzing", "humming", "vibrate", "vibrating", "aawaz", "awaaz"},
+    "noise": {"noise", "noisy", "loud", "sound", "rattle", "rattling", "buzz", "buzzing", "humming", "vibrate", "vibrating", "vibration", "shake", "shaking", "hil", "aawaz", "awaaz"},
+    "ice": {"ice", "barf", "frost", "freeze", "freezing", "freezer", "jam", "form", "forming", "set", "setting"},
     "stop": {"stop", "stopped", "dead", "off", "band", "start", "starting", "turn"},
     "turn_on": {"chalu", "start", "starting", "turn", "turning", "on"},
     "power_event": {"power", "cut", "voltage", "trip", "tripping", "surge"},
