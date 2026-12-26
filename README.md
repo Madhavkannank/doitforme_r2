@@ -141,7 +141,7 @@ python score.py --gold holdout_gold.json --pred predictions_validation.json --ju
 
 ## Recording (2–3 minutes)
 
-- **Video link:** *(Paste your unlisted YouTube or open Google Drive link here before submitting.)*
+- **Video link:** [Google Drive folder (walkthrough video + audio note)](https://drive.google.com/drive/folders/1pYNx-5L25Jp-RVdkLoJvqRraZ9sUVt2w?usp=sharing)
 
 ## What's Missing
 
